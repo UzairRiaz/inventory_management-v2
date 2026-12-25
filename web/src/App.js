@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import LoginChoice from './pages/auth/LoginChoice';
 import SuperAdminLogin from './pages/auth/SuperAdminLogin';
@@ -7,6 +7,7 @@ import OrgLogin from './pages/auth/OrgLogin';
 import SuperAdminDashboard from './pages/superadmin/SuperAdminDashboard';
 import RowDetail from './pages/RowDetail';
 import OrgLayout from './components/OrgLayout';
+import UpdateBanner from './components/UpdateBanner';
 import Home from './pages/org/Home';
 import Inventory from './pages/org/Inventory';
 import InventoryCreate from './pages/org/InventoryCreate';
@@ -44,9 +45,15 @@ function LoadingScreen() {
 }
 
 function RequireAuth({ children }) {
-  const { token, loading } = useAuth();
+  const { token, loading, sessionEnded } = useAuth();
+  const location = useLocation();
   if (loading) return <LoadingScreen />;
-  if (!token) return <Navigate to="/login" replace />;
+  if (!token) {
+    const isOrgPage = location.pathname.startsWith('/org');
+    return sessionEnded && isOrgPage
+      ? <Navigate to="/login/org" replace state={{ from: `${location.pathname}${location.search}` }} />
+      : <Navigate to="/login" replace />;
+  }
   return children;
 }
 
@@ -158,6 +165,7 @@ export default function App() {
       <BrowserRouter>
         <div className="app-shell">
           <TopBar />
+          <UpdateBanner />
           <main className="main-content">
             <AppRoutes />
           </main>

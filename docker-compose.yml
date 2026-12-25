@@ -1,11 +1,23 @@
 services:
-  # mongo:
-  #   image: mongo:7
-  #   restart: unless-stopped
-  #   ports:
-  #     - "27017:27017"
-  #   volumes:
-  #     - mongo_data:/data/db
+  # Local development database. Production uses MongoDB Atlas.
+  # Runs as a single-node replica set because the API relies on transactions.
+  # Port 27018 is used inside and outside the container so the address the
+  # replica set advertises (localhost:27018) is the one the host can reach.
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    command: ["mongod", "--replSet", "rs0", "--port", "27018", "--bind_ip_all"]
+    ports:
+      - "127.0.0.1:27018:27018"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --port 27018 --eval
+        "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'localhost:27018' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 12
 
   backend:
     build:
@@ -15,10 +27,11 @@ services:
       - "5000:5000"
     env_file:
       - ./backend/.env
-    # environment:
-    #   MONGODB_URI: mongodb://mongo:27017/inventory_management
-    # depends_on:
-    #   - mongo
+    environment:
+      MONGODB_URI: mongodb://mongo:27018/inventory_management_dev?directConnection=true
+    depends_on:
+      mongo:
+        condition: service_healthy
 
-# volumes:
-#   mongo_data:
+volumes:
+  mongo_data:

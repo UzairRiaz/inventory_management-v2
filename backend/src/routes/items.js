@@ -76,7 +76,7 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
           }),
         },
       },
-      { new: true },
+      { new: true, runValidators: true },
     );
 
     if (!item) {

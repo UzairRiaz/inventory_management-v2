@@ -1,5 +1,12 @@
 const API_BASE_URL = process.env.REACT_APP_API_URL || 'http://localhost:5000';
 
+let onSessionEnded = () => {};
+
+/** Called when the server says a login is no longer valid. */
+export function setSessionEndedHandler(handler) {
+  onSessionEnded = handler;
+}
+
 async function request(path, options = {}, token) {
   const headers = {
     'Content-Type': 'application/json',
@@ -10,12 +17,18 @@ async function request(path, options = {}, token) {
     headers.authorization = `Bearer ${token}`;
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  } catch (_error) {
+    throw new Error('Could not reach the server. Check your internet connection and try again.');
+  }
 
   const data = await response.json().catch(() => ({}));
+
+  if (response.status === 401 && token) {
+    onSessionEnded(token);
+  }
 
   if (!response.ok) {
     throw new Error(data.message || 'Request failed');
@@ -36,6 +49,10 @@ export const api = {
 
   getUsers: (token) => request('/api/users', {}, token),
   createUser: (token, payload) => request('/api/users', { method: 'POST', body: JSON.stringify(payload) }, token),
+  updateUser: (token, userId, payload) => request(`/api/users/${userId}`, { method: 'PUT', body: JSON.stringify(payload) }, token),
+  resetUserPassword: (token, userId, password) =>
+    request(`/api/users/${userId}/password`, { method: 'POST', body: JSON.stringify({ password }) }, token),
+  changeMyPassword: (token, payload) => request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }, token),
 
   getWarehouses: (token) => request('/api/warehouses', {}, token),
   createWarehouse: (token, payload) => request('/api/warehouses', { method: 'POST', body: JSON.stringify(payload) }, token),
@@ -64,6 +81,9 @@ export const api = {
 
   getStock: (token, warehouseId) => request(`/api/stock${warehouseId ? `?warehouseId=${warehouseId}` : ''}`, {}, token),
   adjustStock: (token, payload) => request('/api/stock/adjust', { method: 'POST', body: JSON.stringify(payload) }, token),
+  getStockRequests: (token, status) => request(`/api/stock/requests${status ? `?status=${status}` : ''}`, {}, token),
+  createStockRequest: (token, payload) => request('/api/stock/requests', { method: 'POST', body: JSON.stringify(payload) }, token),
+  decideStockRequest: (token, requestId, decision) => request(`/api/stock/requests/${requestId}/${decision}`, { method: 'POST' }, token),
   deleteStock: (token, stockId) => request(`/api/stock/${stockId}`, { method: 'DELETE' }, token),
 
   getNotes: (token) => request('/api/notes', {}, token),

@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
 import { Screen, Section } from '../../components/ui';
 
 export default function OrgLogin() {
-  const { signIn } = useAuth();
+  const { signIn, sessionEnded } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [organizationCode, setOrganizationCode] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -20,7 +21,7 @@ export default function OrgLogin() {
       setError('');
       const data = await api.organizationLogin({ organizationCode, email, password });
       await signIn(data.token, data.user);
-      navigate('/org/home');
+      navigate(location.state?.from || '/org/home', { replace: true });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -31,6 +32,7 @@ export default function OrgLogin() {
   return (
     <Screen>
       <Section title="Organization Login" icon="ORG">
+        {sessionEnded ? <div className="meta-text">Your session has ended. Please log in again.</div> : null}
         <form onSubmit={onSubmit}>
           <label className="field-label">Organization Code</label>
           <input className="input" value={organizationCode} onChange={(e) => setOrganizationCode(e.target.value)} placeholder="Organization code" />

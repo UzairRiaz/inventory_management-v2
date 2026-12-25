@@ -7,7 +7,7 @@ import { clientsClaim } from 'workbox-core';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { precacheAndRoute, createHandlerBoundToURL } from 'workbox-precaching';
 import { registerRoute } from 'workbox-routing';
-import { StaleWhileRevalidate, CacheFirst, NetworkFirst } from 'workbox-strategies';
+import { StaleWhileRevalidate, CacheFirst } from 'workbox-strategies';
 import { CacheableResponsePlugin } from 'workbox-cacheable-response';
 
 clientsClaim();
@@ -47,18 +47,12 @@ registerRoute(
   })
 );
 
-// Cache API responses with a Network First strategy.
-registerRoute(
-  ({ url }) => url.pathname.startsWith('/api/') || url.hostname !== self.location.hostname,
-  new NetworkFirst({
-    cacheName: 'api-cache',
-    networkTimeoutSeconds: 10,
-    plugins: [
-      new CacheableResponsePlugin({ statuses: [0, 200] }),
-      new ExpirationPlugin({ maxEntries: 100, maxAgeSeconds: 24 * 60 * 60 }), // 24 hours
-    ],
-  })
-);
+// API responses are never cached: an old balance shown as current is worse than
+// an error, and another person may log in on the same phone. Earlier versions did
+// cache them, so that cache is removed here.
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.caches.delete('api-cache'));
+});
 
 // Cache static assets (JS, CSS) with a Stale While Revalidate strategy.
 registerRoute(

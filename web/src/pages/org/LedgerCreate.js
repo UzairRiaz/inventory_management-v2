@@ -2,7 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
-import { Screen, Section, Select } from '../../components/ui';
+import { ErrorBanner, Screen, Section, Select } from '../../components/ui';
+import { useSubmit } from '../../utils/useSubmit';
 
 export default function LedgerCreate() {
   const { token, user } = useAuth();
@@ -15,6 +16,7 @@ export default function LedgerCreate() {
   const [amount, setAmount] = useState('');
   const [type, setType] = useState('credit');
   const [error, setError] = useState('');
+  const { busy, submit } = useSubmit();
 
   const canEditLedger = ['admin', 'manager'].includes(user.role);
 
@@ -22,7 +24,6 @@ export default function LedgerCreate() {
     try {
       const itemData = await api.getItems(token);
       setItems(itemData);
-      if (!itemId && itemData[0]?._id) setItemId(itemData[0]._id);
     } catch (err) {
       setError(err.message);
     }
@@ -43,8 +44,7 @@ export default function LedgerCreate() {
         if (unitPrice !== '') payload.unitPrice = Number(unitPrice || 0);
       }
 
-      await api.createLedger(token, payload);
-      navigate('/org/ledger');
+      if (await submit(payload, (body) => api.createLedger(token, body))) navigate('/org/ledger');
     } catch (err) {
       setError(err.message);
     }
@@ -73,7 +73,7 @@ export default function LedgerCreate() {
           value={itemId}
           onChange={setItemId}
           placeholder="No item"
-          items={[{ label: 'No item', value: '' }, ...items.map((item) => ({ label: `${item.name} (Sell ${item.sellingPrice})`, value: item._id }))]}
+          items={items.map((item) => ({ label: `${item.name} (Sell ${item.sellingPrice})`, value: item._id }))}
         />
 
         {itemId ? (
@@ -96,9 +96,9 @@ export default function LedgerCreate() {
         <label className="field-label">Amount</label>
         <input className="input" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="Amount (optional when item selected)" />
 
-        {error ? <div className="meta-text">{error}</div> : null}
+        <ErrorBanner message={error} />
         <div className="actions-row">
-          <button className="btn success" onClick={createEntry}>Create Ledger Entry</button>
+          <button className="btn success" onClick={createEntry} disabled={busy}>{busy ? 'Saving…' : 'Create Ledger Entry'}</button>
         </div>
       </Section>
     </Screen>

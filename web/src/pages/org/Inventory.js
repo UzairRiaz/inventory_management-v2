@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
 import { Modal, RecordDetailModal, RecordList, Screen, Section } from '../../components/ui';
+import StockRequests from '../../components/StockRequests';
 
 export default function Inventory() {
   const { token, user } = useAuth();
@@ -90,8 +91,9 @@ export default function Inventory() {
     <Screen>
       <Section title="Inventory" icon="INV">
         <div className="actions-row">
-          <button className="btn" onClick={() => navigate('/org/inventory/new')}>Adjust Inventory</button>
+          <button className="btn" onClick={() => navigate('/org/inventory/new')}>{canManageItems ? 'Adjust Inventory' : 'Request Adjustment'}</button>
         </div>
+        <StockRequests onDecided={refreshAll} />
         {error ? <div className="meta-text">{error}</div> : null}
         <div className="summary-box">
           {stockByItem.length === 0 ? (

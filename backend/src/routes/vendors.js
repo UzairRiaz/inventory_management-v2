@@ -54,7 +54,7 @@ router.put('/:vendorId', requireRoles('admin', 'manager'), async (req, res, next
           ...(req.body.isActive !== undefined && { isActive: req.body.isActive }),
         },
       },
-      { new: true },
+      { new: true, runValidators: true },
     );
 
     if (!vendor) {

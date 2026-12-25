@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
 import { Badge, FormGroup, Modal, RecordList, Screen, Section, Select, Tabs } from '../../components/ui';
+import { useSubmit } from '../../utils/useSubmit';
 
 // ── PurchaseModal ──────────────────────────────────────────────────────────────
 function PurchaseModal({ purchase, onClose, onRefresh, canEdit }) {
@@ -22,6 +23,7 @@ function PurchaseModal({ purchase, onClose, onRefresh, canEdit }) {
 
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const { submit } = useSubmit();
 
   const resetError = () => setError('');
 
@@ -35,7 +37,7 @@ function PurchaseModal({ purchase, onClose, onRefresh, canEdit }) {
     setSubmitting(true);
     resetError();
     try {
-      await api.recordPurchasePayment(token, purchase._id, { amount: amt, note: payNote });
+      await submit({ amount: amt, note: payNote }, (body) => api.recordPurchasePayment(token, purchase._id, body));
       await onRefresh(purchase._id);
     } catch (err) {
       setError(err.message);
@@ -268,7 +270,7 @@ export default function Purchase() {
   const [purchasedAt, setPurchasedAt] = useState('');
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
-  const [submitting, setSubmitting] = useState(false);
+  const { busy: submitting, submit } = useSubmit();
 
   // Purchases list
   const [purchases, setPurchases] = useState([]);
@@ -355,9 +357,8 @@ export default function Purchase() {
       return;
     }
 
-    setSubmitting(true);
     try {
-      await api.createPurchase(token, {
+      const saved = await submit({
         warehouseId,
         itemId: purchaseCategory === 'item' ? itemId : undefined,
         rawMaterialName: purchaseCategory === 'raw_material' ? rawMaterialName.trim() : undefined,
@@ -369,7 +370,8 @@ export default function Purchase() {
         note,
         paymentType,
         purchasedAt: purchasedAt || undefined,
-      });
+      }, (body) => api.createPurchase(token, body));
+      if (!saved) return;
 
       const label = purchaseCategory === 'raw_material'
         ? 'raw material purchase'
@@ -389,8 +391,6 @@ export default function Purchase() {
       setPurchases(updated);
     } catch (err) {
       setError(err.message);
-    } finally {
-      setSubmitting(false);
     }
   };
 

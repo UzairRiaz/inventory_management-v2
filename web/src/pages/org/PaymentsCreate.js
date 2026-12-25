@@ -10,7 +10,9 @@ import {
   Screen,
   Section,
   Select,
+  formatMoney,
 } from '../../components/ui';
+import { useSubmit } from '../../utils/useSubmit';
 
 export default function PaymentsCreate() {
   const { token } = useAuth();
@@ -29,6 +31,7 @@ export default function PaymentsCreate() {
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
   const [error, setError] = useState('');
+  const { busy, submit } = useSubmit();
 
   const loadOutstanding = async () => {
     try {
@@ -47,9 +50,6 @@ export default function PaymentsCreate() {
           setSaleId(customerSales[0]._id);
           setPaymentMode('sale');
         }
-      } else {
-        if (!saleId && outstandingData[0]?._id) setSaleId(outstandingData[0]._id);
-        if (!customerId && customerData[0]?._id) setCustomerId(customerData[0]._id);
       }
     } catch (err) {
       setError(err.message);
@@ -65,23 +65,25 @@ export default function PaymentsCreate() {
         return;
       }
 
+      const payload = { amount, note: paymentNote };
+      let saved;
       if (paymentMode === 'sale') {
         if (!saleId) {
           setError('Select a credit sale first');
           setStep(1);
           return;
         }
-        await api.receiveSalePayment(token, saleId, { amount, note: paymentNote });
+        saved = await submit(payload, (body) => api.receiveSalePayment(token, saleId, body));
       } else {
         if (!customerId) {
           setError('Select a customer first');
           setStep(1);
           return;
         }
-        await api.receiveCustomerPayment(token, customerId, { amount, note: paymentNote });
+        saved = await submit(payload, (body) => api.receiveCustomerPayment(token, customerId, body));
       }
 
-      navigate(returnTo);
+      if (saved) navigate(returnTo);
     } catch (err) {
       setError(err.message);
     }
@@ -138,7 +140,7 @@ export default function PaymentsCreate() {
                   onChange={setSaleId}
                   placeholder="Select credit sale"
                   items={saleOptions.map((sale) => ({
-                    label: `${sale.customerName} | Remaining ${sale.remainingAmount}`,
+                    label: `${sale.customerName} | ${new Date(sale.soldAt).toLocaleDateString()} | Remaining ${formatMoney(sale.remainingAmount)}`,
                     value: sale._id,
                   }))}
                 />
@@ -151,7 +153,7 @@ export default function PaymentsCreate() {
                   onChange={setCustomerId}
                   placeholder="Select customer"
                   items={customers.map((customer) => ({
-                    label: `${customer.name} | Opening ${customer.openingBalance || 0}`,
+                    label: `${customer.name} | Opening ${formatMoney(customer.openingBalance)}`,
                     value: customer._id,
                   }))}
                 />
@@ -185,7 +187,7 @@ export default function PaymentsCreate() {
             {step < 2 ? (
               <button type="button" className="btn" onClick={goNext}>Next</button>
             ) : (
-              <button type="button" className="btn success" onClick={receivePayment}>Receive Payment</button>
+              <button type="button" className="btn success" onClick={receivePayment} disabled={busy}>{busy ? 'Saving…' : 'Receive Payment'}</button>
             )}
           </div>
         </div>

@@ -1192,3 +1192,20 @@ img, svg, .section, .card, .nav-tabs {
   padding: 8px 12px;
   font-size: 13px;
 }
+
+/* ── New version banner ─────────────────────────────────── */
+.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 16px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

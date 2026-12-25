@@ -17,6 +17,7 @@ import {
 export default function Home() {
   const { token, user } = useAuth();
   const navigate = useNavigate();
+  const isStaff = user?.role === 'staff';
   const [summary, setSummary] = useState({ users: 0, items: 0, stock: 0, ledger: 0 });
   const [recentSales, setRecentSales] = useState([]);
   const [recentPayments, setRecentPayments] = useState([]);
@@ -33,14 +34,14 @@ export default function Home() {
     try {
       const [users, items, stock, ledger, sales, payments, outstandingByCustomer, purchaseSummary, customerData] =
         await Promise.all([
-          api.getUsers(token),
+          isStaff ? [] : api.getUsers(token),
           api.getItems(token),
           api.getStock(token),
-          api.getLedger(token),
+          isStaff ? [] : api.getLedger(token),
           api.getSales(token),
           api.getIncomingPayments(token),
           api.getOutstandingByCustomer(token),
-          api.getPurchaseSummary(token),
+          isStaff ? {} : api.getPurchaseSummary(token),
           api.getCustomers(token),
         ]);
 
@@ -61,7 +62,7 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, isStaff]);
 
   useEffect(() => {
     loadSummary();
@@ -115,15 +116,17 @@ export default function Home() {
             <div className="finance-card-amount">{formatMoney(totalToReceive, { showCurrency: false })}</div>
             <div className="finance-card-sub">Tap to view customers with dues</div>
           </button>
-          <button
-            type="button"
-            className="finance-card pay finance-card-button"
-            onClick={() => navigate('/org/purchase')}
-          >
-            <div className="finance-card-label">Amount to Pay</div>
-            <div className="finance-card-amount">{formatMoney(totalToPay, { showCurrency: false })}</div>
-            <div className="finance-card-sub">Unpaid supplier purchases</div>
-          </button>
+          {isStaff ? null : (
+            <button
+              type="button"
+              className="finance-card pay finance-card-button"
+              onClick={() => navigate('/org/purchase')}
+            >
+              <div className="finance-card-label">Amount to Pay</div>
+              <div className="finance-card-amount">{formatMoney(totalToPay, { showCurrency: false })}</div>
+              <div className="finance-card-sub">Unpaid supplier purchases</div>
+            </button>
+          )}
         </div>
 
         <div className="action-cards">
@@ -166,7 +169,7 @@ export default function Home() {
         </button>
         {showAdminStats ? (
           <div className="admin-stats-panel">
-            <div className="meta-text">Users: {summary.users}</div>
+            {isStaff ? null : <div className="meta-text">Users: {summary.users}</div>}
             <div className="meta-text">Items: {summary.items}</div>
             <div className="meta-text">Stock records: {summary.stock}</div>
             <div className="meta-text">Ledger entries: {summary.ledger}</div>

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 
 const saleLineSchema = new mongoose.Schema(
   {
@@ -47,15 +48,18 @@ const saleSchema = new mongoose.Schema(
         note: { type: String, trim: true },
         receivedBy: { type: String, trim: true },
         ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
+        clientRequestId: clientRequestIdField,
       },
     ],
     manufacturingTotal: { type: Number, required: true, min: 0 },
     sellingTotal: { type: Number, required: true, min: 0 },
     profit: { type: Number, required: true },
+    clientRequestId: clientRequestIdField,
   },
   { timestamps: true }
 );
 
 saleSchema.index({ organization: 1, soldAt: -1 });
+addClientRequestIdIndex(saleSchema);
 
 export const Sale = mongoose.model('Sale', saleSchema);

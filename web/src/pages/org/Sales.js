@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../api';
 import { useAuth } from '../../auth/AuthContext';
-import { Modal, PageHeader, RecordDetailModal, RecordList, Screen, Section } from '../../components/ui';
+import { Modal, PageHeader, RecordDetailModal, RecordList, Screen, Section, Select } from '../../components/ui';
+import { toDateTimeInput } from '../../utils/dates';
 
 function SaleEditModal({ sale, token, onClose, onSaved }) {
   const [customers, setCustomers] = useState([]);
@@ -12,9 +13,8 @@ function SaleEditModal({ sale, token, onClose, onSaved }) {
   const [customerId, setCustomerId] = useState(sale.customer?._id || sale.customer || '');
   const [customerName, setCustomerName] = useState(sale.customerName || '');
   const [paymentType, setPaymentType] = useState(sale.paymentType || 'cash');
-  const [soldAt, setSoldAt] = useState(
-    sale.soldAt ? new Date(sale.soldAt).toISOString().slice(0, 16) : ''
-  );
+  const initialSoldAt = toDateTimeInput(sale.soldAt);
+  const [soldAt, setSoldAt] = useState(initialSoldAt);
 
   // Build initial saleItems from existing sale
   const [saleItems, setSaleItems] = useState(
@@ -69,8 +69,12 @@ function SaleEditModal({ sale, token, onClose, onSaved }) {
     if (qty <= 0) { setError('Quantity must be > 0'); return; }
     const itemObj = items.find((it) => it._id === addItemId);
     const available = getAvailableStock(addItemId);
-    const alreadyUsed = saleItems.filter((l) => l.itemId === addItemId).reduce((s, l) => s + Number(l.quantity || 0), 0);
-    if (qty + alreadyUsed > available) { setError(`Only ${available} units available (${alreadyUsed} already in sale)`); return; }
+    const quantityIn = (lines, id) => lines.filter((l) => l.itemId === id).reduce((s, l) => s + Number(l.quantity || 0), 0);
+    const onSavedSale = (sale.items || [])
+      .filter((l) => getEntityId(l.item) === addItemId)
+      .reduce((s, l) => s + Number(l.quantity || 0), 0);
+    const free = available + onSavedSale - quantityIn(saleItems, addItemId);
+    if (qty > free) { setError(`Only ${Math.max(0, free)} more units available`); return; }
     setSaleItems((prev) => [...prev, {
       itemId: addItemId,
       itemLabel: itemObj?.name || addItemId,
@@ -92,7 +96,7 @@ function SaleEditModal({ sale, token, onClose, onSaved }) {
         customerId: customerId || undefined,
         customerName: !customerId ? customerName : undefined,
         paymentType,
-        soldAt: soldAt || undefined,
+        soldAt: soldAt && soldAt !== initialSoldAt ? new Date(soldAt).toISOString() : undefined,
         items: saleItems.map((l) => ({
           itemId: l.itemId,
           quantity: Number(l.quantity),

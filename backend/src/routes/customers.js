@@ -7,6 +7,10 @@ import { CustomerPayment } from '../models/CustomerPayment.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { Sale } from '../models/Sale.js';
 import { logActivity } from '../utils/activity.js';
+import { badRequest, notFound } from '../utils/errors.js';
+import { createOnce, readClientRequestId } from '../utils/once.js';
+import { withTransaction } from '../utils/transaction.js';
+import { dateOr, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
 
 const router = Router();
 
@@ -187,7 +191,7 @@ router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
       phone: req.body.phone,
       email: req.body.email,
       address: req.body.address,
-      openingBalance: Number(req.body.openingBalance || 0),
+      openingBalance: money(nonNegativeNumber(req.body.openingBalance || 0, 'Opening balance')),
     });
 
     await logActivity(req, 'CUSTOMER_CREATE', 'Customer', customer._id, {
@@ -210,10 +214,12 @@ router.put('/:customerId', requireRoles('admin', 'manager'), async (req, res, ne
           ...(req.body.phone !== undefined && { phone: req.body.phone }),
           ...(req.body.email !== undefined && { email: req.body.email }),
           ...(req.body.address !== undefined && { address: req.body.address }),
-          ...(req.body.openingBalance !== undefined && { openingBalance: Number(req.body.openingBalance) }),
+          ...(req.body.openingBalance !== undefined && {
+            openingBalance: money(nonNegativeNumber(req.body.openingBalance, 'Opening balance')),
+          }),
         },
       },
-      { new: true },
+      { new: true, runValidators: true },
     );
 
     if (!customer) {
@@ -228,64 +234,75 @@ router.put('/:customerId', requireRoles('admin', 'manager'), async (req, res, ne
   }
 });
 
+async function receiveOpeningBalancePayment(req, session) {
+  const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
+  const amount = money(positiveNumber(req.body.amount, 'Payment amount'));
+  const paidAt = dateOr(req.body.paidAt, new Date());
+
+  const customer = await Customer.findOne({ _id: req.params.customerId, organization }).session(session);
+  if (!customer) throw notFound('Customer not found');
+
+  const openingBalanceBefore = money(customer.openingBalance);
+  if (amount > openingBalanceBefore) {
+    throw badRequest(`Payment is more than the opening balance of ${openingBalanceBefore}`);
+  }
+
+  const openingBalanceAfter = money(openingBalanceBefore - amount);
+  customer.openingBalance = openingBalanceAfter;
+  await customer.save({ session });
+
+  const [ledgerEntry] = await LedgerEntry.create(
+    [
+      {
+        organization,
+        createdBy: new mongoose.Types.ObjectId(req.auth.sub),
+        entryDate: paidAt,
+        description: `Opening balance payment from ${customer.name}`,
+        amount,
+        type: 'credit',
+      },
+    ],
+    { session }
+  );
+
+  const [payment] = await CustomerPayment.create(
+    [
+      {
+        organization,
+        customer: customer._id,
+        customerName: customer.name,
+        amount,
+        note: req.body.note,
+        paidAt,
+        receivedBy: req.auth.name || req.auth.email,
+        openingBalanceBefore,
+        openingBalanceAfter,
+        ledgerEntry: ledgerEntry._id,
+        clientRequestId: readClientRequestId(req),
+      },
+    ],
+    { session }
+  );
+  return payment;
+}
+
 router.post('/:customerId/payments', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
     const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
-    const { customerId } = req.params;
-    const amount = Number(req.body.amount || 0);
+    const { doc: payment, created } = await createOnce(CustomerPayment, organization, readClientRequestId(req), () =>
+      withTransaction((session) => receiveOpeningBalancePayment(req, session))
+    );
 
-    if (!customerId) {
-      return res.status(400).json({ message: 'customerId is required' });
-    }
-    if (!amount || amount <= 0) {
-      return res.status(400).json({ message: 'amount must be greater than 0' });
-    }
-
-    const customer = await Customer.findOne({ _id: customerId, organization });
-    if (!customer) {
-      return res.status(404).json({ message: 'Customer not found for tenant' });
+    if (created) {
+      await logActivity(req, 'CUSTOMER_PAYMENT', 'Customer', payment.customer, {
+        customerName: payment.customerName,
+        amount: payment.amount,
+        openingBalanceBefore: payment.openingBalanceBefore,
+        openingBalanceAfter: payment.openingBalanceAfter,
+      });
     }
 
-    const openingBalanceBefore = Number(customer.openingBalance || 0);
-    if (amount > openingBalanceBefore) {
-      return res.status(400).json({ message: 'amount exceeds outstanding opening balance' });
-    }
-
-    const openingBalanceAfter = Number((openingBalanceBefore - amount).toFixed(2));
-    customer.openingBalance = openingBalanceAfter;
-    await customer.save();
-
-    const paidAt = req.body.paidAt ? new Date(req.body.paidAt) : new Date();
-    const ledgerEntry = await LedgerEntry.create({
-      organization,
-      createdBy: new mongoose.Types.ObjectId(req.auth.sub),
-      entryDate: paidAt,
-      description: `Opening balance payment from ${customer.name}`,
-      amount,
-      type: 'credit',
-    });
-
-    const payment = await CustomerPayment.create({
-      organization,
-      customer: customer._id,
-      customerName: customer.name,
-      amount,
-      note: req.body.note,
-      paidAt,
-      receivedBy: req.auth.name || req.auth.email,
-      openingBalanceBefore,
-      openingBalanceAfter,
-      ledgerEntry: ledgerEntry._id,
-    });
-
-    await logActivity(req, 'CUSTOMER_PAYMENT', 'Customer', customer._id, {
-      customerName: customer.name,
-      amount,
-      openingBalanceBefore,
-      openingBalanceAfter,
-    });
-
-    res.status(201).json(payment);
+    res.status(created ? 201 : 200).json(payment);
   } catch (error) {
     next(error);
   }
@@ -293,39 +310,29 @@ router.post('/:customerId/payments', requireRoles('admin', 'manager', 'staff'), 
 
 router.delete('/:customerId/payments/:paymentId', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
-    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
     const { customerId, paymentId } = req.params;
 
-    const payment = await CustomerPayment.findOne({
-      _id: paymentId,
-      customer: customerId,
-      organization,
+    const { customer, payment } = await withTransaction(async (session) => {
+      const payment = await CustomerPayment.findOne(
+        withTenantFilter(req, { _id: paymentId, customer: customerId })
+      ).session(session);
+      if (!payment) throw notFound('Payment not found');
+
+      const customer = await Customer.findOne(withTenantFilter(req, { _id: customerId })).session(session);
+      if (!customer) throw notFound('Customer not found');
+
+      customer.openingBalance = money(customer.openingBalance + payment.amount);
+      await customer.save({ session });
+
+      if (payment.ledgerEntry) {
+        await LedgerEntry.deleteOne(withTenantFilter(req, { _id: payment.ledgerEntry })).session(session);
+      }
+      await CustomerPayment.deleteOne({ _id: payment._id }).session(session);
+      return { customer, payment };
     });
 
-    if (!payment) {
-      return res.status(404).json({ message: 'Payment not found' });
-    }
-
-    const customer = await Customer.findOne({ _id: customerId, organization });
-    if (!customer) {
-      return res.status(404).json({ message: 'Customer not found' });
-    }
-
-    const amount = Number(payment.amount || 0);
-    customer.openingBalance = Number((Number(customer.openingBalance || 0) + amount).toFixed(2));
-    await customer.save();
-
-    if (payment.ledgerEntry) {
-      await LedgerEntry.findOneAndDelete(
-        withTenantFilter(req, { _id: payment.ledgerEntry }),
-      );
-    }
-
-    await payment.deleteOne();
-
     await logActivity(req, 'CUSTOMER_PAYMENT_DELETE', 'Customer', customer._id, {
-      customerName: customer.name,
-      amount,
+      deletedPayment: payment.toObject({ flattenObjectIds: true }),
       openingBalance: customer.openingBalance,
     });
 

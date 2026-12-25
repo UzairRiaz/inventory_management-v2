@@ -12,6 +12,9 @@ const userSchema = new mongoose.Schema(
     email: { type: String, required: true, trim: true, lowercase: true },
     passwordHash: { type: String, required: true },
     isActive: { type: Boolean, default: true },
+    failedLogins: { type: Number, default: 0 },
+    lockedUntil: { type: Date },
+    passwordChangedAt: { type: Date },
     role: {
       type: String,
       enum: ['superadmin', 'admin', 'manager', 'staff'],
@@ -22,5 +25,15 @@ const userSchema = new mongoose.Schema(
 );
 
 userSchema.index({ organization: 1, email: 1 }, { unique: true });
+
+// Password details never leave the API.
+userSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete ret.passwordHash;
+    delete ret.failedLogins;
+    delete ret.lockedUntil;
+    return ret;
+  },
+});
 
 export const User = mongoose.model('User', userSchema);

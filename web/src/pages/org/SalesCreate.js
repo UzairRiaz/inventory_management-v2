@@ -12,6 +12,7 @@ import {
   Section,
   Select,
 } from '../../components/ui';
+import { useSubmit } from '../../utils/useSubmit';
 
 export default function SalesCreate() {
   const { token, user } = useAuth();
@@ -27,7 +28,8 @@ export default function SalesCreate() {
   const [stock, setStock] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [customerId, setCustomerId] = useState(presetCustomerId);
-  const [customerName, setCustomerName] = useState(location.state?.customerName || '');
+  const [customerName, setCustomerName] = useState('');
+  const { busy, submit } = useSubmit();
   const [warehouseId, setWarehouseId] = useState('');
   const [itemId, setItemId] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -53,7 +55,6 @@ export default function SalesCreate() {
       setCustomers(customerData);
       if (!warehouseId && warehouseData[0]?._id) setWarehouseId(warehouseData[0]._id);
       if (!itemId && itemData[0]?._id) setItemId(itemData[0]._id);
-      if (!customerId && customerData[0]?._id && !presetCustomerId) setCustomerId(customerData[0]._id);
     } catch (err) {
       setError(err.message);
     }
@@ -103,8 +104,8 @@ export default function SalesCreate() {
         payload.amountPaid = Number(amountPaid || 0);
       }
 
-      await api.createSale(token, payload);
-      navigate(returnTo);
+      const sale = await submit(payload, (body) => api.createSale(token, body));
+      if (sale) navigate(returnTo);
     } catch (err) {
       setError(err.message);
     }
@@ -205,12 +206,12 @@ export default function SalesCreate() {
             <div className="field-label">Select Customer</div>
             <Select
               value={customerId}
-              onChange={setCustomerId}
+              onChange={(value) => { setCustomerId(value); if (value) setCustomerName(''); }}
               placeholder="Select customer"
               items={customers.map((customer) => ({ label: customer.name, value: customer._id }))}
             />
             <div className="meta-text">Or enter name for walk-in customer</div>
-            <input className="input" value={customerName} onChange={(e) => setCustomerName(e.target.value)} placeholder="Customer name" />
+            <input className="input" value={customerName} onChange={(e) => { setCustomerName(e.target.value); if (e.target.value) setCustomerId(''); }} placeholder="Walk-in customer name" />
             <div className="field-label">Warehouse</div>
             <Select
               value={warehouseId}
@@ -298,7 +299,7 @@ export default function SalesCreate() {
             {step < 3 ? (
               <button type="button" className="btn" onClick={goNext}>Next</button>
             ) : (
-              <button type="button" className="btn success" onClick={createSale}>Create Sale</button>
+              <button type="button" className="btn success" onClick={createSale} disabled={busy}>{busy ? 'Saving…' : 'Create Sale'}</button>
             )}
           </div>
         </div>

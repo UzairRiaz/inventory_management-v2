@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 
 const purchasePaymentSchema = new mongoose.Schema(
   {
@@ -6,6 +7,7 @@ const purchasePaymentSchema = new mongoose.Schema(
     paidAt: { type: Date, default: Date.now },
     note: { type: String, trim: true },
     recordedBy: { type: String, trim: true },
+    clientRequestId: clientRequestIdField,
   },
   { _id: true },
 );
@@ -47,10 +49,12 @@ const purchaseSchema = new mongoose.Schema(
     remainingAmount: { type: Number, default: 0 },
     purchasedAt: { type: Date, default: Date.now },
     payments: [purchasePaymentSchema],
+    clientRequestId: clientRequestIdField,
   },
   { timestamps: true },
 );
 
 purchaseSchema.index({ organization: 1, purchasedAt: -1 });
+addClientRequestIdIndex(purchaseSchema);
 
 export const Purchase = mongoose.model('Purchase', purchaseSchema);
