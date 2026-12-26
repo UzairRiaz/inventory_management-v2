@@ -13,7 +13,7 @@ import { useSettled, useUrlState } from '../utils/hooks';
 export function SaleRow({ sale, showDate }) {
   const due = Number(sale.remainingAmount || 0);
   const status = () => {
-    if (sale.status === 'void') return 'Void';
+    if (sale.status === 'void') return 'Cancelled';
     if (due > 0) return <span className="warn-text">{formatMoney(due)} due</span>;
     return <span className="good-text">Paid</span>;
   };
@@ -44,7 +44,7 @@ export default function Sales() {
           { value: 'all', label: 'All' },
           { value: 'unpaid', label: 'Unpaid' },
           { value: 'cash', label: 'Paid in full' },
-          { value: 'void', label: 'Void' },
+          { value: 'void', label: 'Cancelled' },
         ]}
       />
       <Loaded query={query}>

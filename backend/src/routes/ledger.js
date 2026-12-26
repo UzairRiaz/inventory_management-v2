@@ -127,10 +127,10 @@ router.post('/', async (req, res, next) => {
 async function findManualEntry(req) {
   const entry = await LedgerEntry.findOne(withTenantFilter(req, { _id: req.params.id }));
   if (!entry) throw notFound('Cash book entry not found');
-  if (entry.status === 'void') throw badRequest('This entry has been voided');
+  if (entry.status === 'void') throw badRequest('This entry has been cancelled');
   const automatic = await findAutomaticEntries(req.tenant.organizationId, [entry]);
   if (automatic.size > 0) {
-    throw badRequest('This entry comes from a sale, payment or purchase. Change or void that record instead.');
+    throw badRequest('This entry comes from a sale, payment or purchase. Change or cancel that record instead.');
   }
   return entry;
 }
@@ -162,7 +162,7 @@ const handleVoid = async (req, res, next) => {
     await entry.save();
 
     await logActivity(req, 'LEDGER_VOID', 'LedgerEntry', entry._id, { amount: entry.amount, type: entry.type });
-    res.json({ message: 'Entry voided', entry });
+    res.json({ message: 'Entry cancelled', entry });
   } catch (error) {
     next(error);
   }

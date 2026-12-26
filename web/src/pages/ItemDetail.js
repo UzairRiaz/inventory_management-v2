@@ -13,10 +13,10 @@ import ItemSheet from './ItemSheet';
 const REASONS = {
   opening: 'Starting quantity',
   purchase: 'Purchase',
-  purchase_void: 'Purchase voided',
+  purchase_void: 'Purchase cancelled',
   sale: 'Sale',
   sale_edit: 'Sale edited',
-  sale_void: 'Sale voided',
+  sale_void: 'Sale cancelled',
   adjustment: 'Adjusted',
   request: 'Approved request',
 };

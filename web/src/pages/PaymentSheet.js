@@ -11,7 +11,7 @@ function voidPath({ receipt, sale, customer, id }) {
 }
 
 /**
- * Details of a payment, with Void for managers. `payment` has id, amount, date and either
+ * Details of a payment, with Cancel for managers. `payment` has id, amount, date and either
  * receipt, sale or customer. `fixed` payments belong to a sale paid in full.
  */
 export default function PaymentSheet({ payment, onClose }) {
@@ -35,11 +35,11 @@ export default function PaymentSheet({ payment, onClose }) {
       />
       {payment.fixed && canManage ? <p className="hint">This was paid with the sale. To change it, edit the sale.</p> : null}
       {canManage && !payment.fixed ? (
-        <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Void payment</button>
+        <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Cancel payment</button>
       ) : null}
       {voiding ? (
         <VoidSheet
-          title="Void payment"
+          title="Cancel payment"
           path={voidPath(payment)}
           send={api.post}
           effect={
@@ -47,7 +47,7 @@ export default function PaymentSheet({ payment, onClose }) {
               ? 'The whole payment is taken back, including any part that went to other sales, and the customer owes it again.'
               : 'The customer owes this amount again.'
           }
-          message="Payment voided"
+          message="Payment cancelled"
           onClose={() => setVoiding(false)}
           onDone={onClose}
         />

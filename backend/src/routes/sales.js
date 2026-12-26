@@ -514,7 +514,7 @@ router.get('/:id', requireRoles('admin', 'manager', 'staff'), async (req, res, n
 async function findOpenSale(req, id, session) {
   const sale = await Sale.findOne(withTenantFilter(req, { _id: id })).session(session);
   if (!sale) throw notFound('Sale not found');
-  if (sale.status === 'void') throw badRequest('This sale has been voided');
+  if (sale.status === 'void') throw badRequest('This sale has been cancelled');
   return sale;
 }
 
@@ -585,7 +585,7 @@ async function updateSale(req, session) {
     sale.customerName = customerName;
   }
   if (String(sale.customer || '') !== previousCustomer && sale.payments.some((payment) => payment.receipt)) {
-    throw badRequest('A customer payment covers this sale. Void that payment before changing the customer.');
+    throw badRequest('A customer payment covers this sale. Cancel that payment before changing the customer.');
   }
   if (sale.paymentType === 'credit' && previousType === 'cash' && !sale.customer) {
     throw badRequest('Choose or add a saved customer to sell on credit');
@@ -643,7 +643,7 @@ async function voidSale(req, session) {
   const sale = await findOpenSale(req, req.params.id, session);
 
   if (sale.payments.some((payment) => payment.receipt)) {
-    throw badRequest('A customer payment covers this sale. Void that payment first, then void the sale.');
+    throw badRequest('A customer payment covers this sale. Cancel that payment first, then cancel the sale.');
   }
 
   for (const [item, quantity] of quantityByItem(sale.items)) {
@@ -670,7 +670,7 @@ const handleVoidSale = async (req, res, next) => {
       sellingTotal: sale.sellingTotal,
       paymentType: sale.paymentType,
     });
-    res.json({ message: 'Sale voided', sale });
+    res.json({ message: 'Sale cancelled', sale });
   } catch (error) {
     next(error);
   }
@@ -687,7 +687,7 @@ const handleVoidPayment = async (req, res, next) => {
       const payment = sale.payments.id(req.params.paymentId);
       if (!payment) throw notFound('Payment not found');
       if (payment.receipt) {
-        throw badRequest('This is part of a larger customer payment. Void the whole payment instead.');
+        throw badRequest('This is part of a larger customer payment. Cancel the whole payment instead.');
       }
       if (sale.paymentType === 'cash') {
         throw badRequest('This was a cash sale. If the money was not received, edit the sale and change it to Credit.');
@@ -705,7 +705,7 @@ const handleVoidPayment = async (req, res, next) => {
       amount,
       remainingAmount: sale.remainingAmount,
     });
-    res.json({ message: 'Payment voided', sale });
+    res.json({ message: 'Payment cancelled', sale });
   } catch (error) {
     next(error);
   }

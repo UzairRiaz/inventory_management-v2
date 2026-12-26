@@ -66,7 +66,7 @@ function SaleView({ sale }) {
   const customerId = sale.customer?._id;
 
   const balanceText = () => {
-    if (isVoid) return 'Void';
+    if (isVoid) return 'Cancelled';
     return due > 0 ? `${formatMoney(due)} still due` : 'Paid in full';
   };
 
@@ -121,7 +121,7 @@ function SaleView({ sale }) {
           ['Customer', customerId ? <Link className="link-btn" to={`/org/customers/${customerId}`}>Open account</Link> : 'Not saved'],
           ['Cost', sale.manufacturingTotal !== undefined && formatMoney(sale.manufacturingTotal)],
           ['Profit', sale.profit !== undefined && formatMoney(sale.profit)],
-          ['Voided', isVoid && `${formatDate(sale.voidedAt)} by ${sale.voidedBy}`],
+          ['Cancelled', isVoid && `${formatDate(sale.voidedAt)} by ${sale.voidedBy}`],
           ['Reason', sale.voidReason],
         ]}
       />
@@ -129,18 +129,18 @@ function SaleView({ sale }) {
       {canManage && !isVoid ? (
         <div className="actions">
           <Link className="btn" to={`/org/sales/${sale._id}/edit`}>Edit sale</Link>
-          <button type="button" className="btn danger-text" onClick={() => setOpen('void')}>Void sale</button>
+          <button type="button" className="btn danger-text" onClick={() => setOpen('void')}>Cancel sale</button>
         </div>
       ) : null}
 
       {open === 'pay' ? <SalePaymentSheet sale={sale} onClose={() => setOpen(null)} /> : null}
       {open === 'void' ? (
         <VoidSheet
-          title="Void sale"
+          title="Cancel sale"
           path={`/sales/${sale._id}/void`}
           send={api.post}
           effect="The items go back into stock and the money leaves your totals."
-          message="Sale voided"
+          message="Sale cancelled"
           onClose={() => setOpen(null)}
         />
       ) : null}

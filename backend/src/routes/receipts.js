@@ -229,7 +229,7 @@ router.post('/', async (req, res, next) => {
 async function voidReceipt(req, session) {
   const receipt = await Receipt.findOne(withTenantFilter(req, { _id: req.params.id })).session(session);
   if (!receipt) throw notFound('Payment not found');
-  if (receipt.status === 'void') throw badRequest('This payment has already been voided');
+  if (receipt.status === 'void') throw badRequest('This payment has already been cancelled');
 
   for (const part of receipt.allocations) {
     if (part.kind === 'opening') {
@@ -246,7 +246,7 @@ async function voidReceipt(req, session) {
     } else {
       const sale = await Sale.findOne(withTenantFilter(req, { _id: part.sale })).session(session);
       if (sale.paymentType === 'cash') {
-        throw badRequest('One of these sales was changed to Cash. Change it back to Credit, then void this payment.');
+        throw badRequest('One of these sales was changed to Cash. Change it back to Credit, then cancel this payment.');
       }
       const payment = sale.payments.find((row) => String(row.receipt) === String(receipt._id));
       sale.voidedPayments.push({ ...payment.toObject(), ...voidDetails(req) });
@@ -269,7 +269,7 @@ router.post('/:id/void', requireRoles('admin', 'manager'), async (req, res, next
       customerName: receipt.customerName,
       amount: receipt.amount,
     });
-    res.json({ message: 'Payment voided', receipt });
+    res.json({ message: 'Payment cancelled', receipt });
   } catch (error) {
     next(error);
   }

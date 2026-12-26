@@ -377,7 +377,7 @@ const handleVoidPayment = async (req, res, next) => {
       ).session(session);
       if (!payment) throw notFound('Payment not found');
       if (payment.receipt) {
-        throw badRequest('This is part of a larger customer payment. Void the whole payment instead.');
+        throw badRequest('This is part of a larger customer payment. Cancel the whole payment instead.');
       }
 
       const customer = await Customer.findOne(withTenantFilter(req, { _id: customerId })).session(session);
@@ -397,7 +397,7 @@ const handleVoidPayment = async (req, res, next) => {
     });
 
     res.json({
-      message: 'Payment voided',
+      message: 'Payment cancelled',
       customer: { _id: customer._id, openingBalance: customer.openingBalance },
     });
   } catch (error) {

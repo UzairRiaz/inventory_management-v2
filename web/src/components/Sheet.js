@@ -105,7 +105,7 @@ export function VoidSheet({ title, path, send, effect, message, onClose, onDone 
 
   return (
     <FormSheet title={title} onClose={onClose} onSubmit={submit} busy={busy} error={error} submitLabel={title} danger>
-      <p>{effect} The record is kept and marked as void. This cannot be undone.</p>
+      <p>{effect} The record is kept and marked as cancelled. This cannot be undone.</p>
       <Field label="Reason" hint="Optional">
         <TextInput value={reason} onChange={setReason} placeholder="e.g. Entered twice" />
       </Field>

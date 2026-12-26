@@ -51,7 +51,7 @@ function EditSheet({ purchase, onClose }) {
       <Field label="Date">
         <input className="input" type="datetime-local" value={purchasedAt} onChange={(event) => setPurchasedAt(event.target.value)} />
       </Field>
-      <p className="hint">To correct the item, quantity or price, void this purchase and enter it again.</p>
+      <p className="hint">To correct the item, quantity or price, cancel this purchase and enter it again.</p>
     </FormSheet>
   );
 }
@@ -63,7 +63,7 @@ function PurchaseView({ purchase }) {
   const isVoid = purchase.status === 'void';
   const due = Number(purchase.remainingAmount || 0);
   const status = () => {
-    if (isVoid) return 'Void';
+    if (isVoid) return 'Cancelled';
     return due > 0 ? `${formatMoney(due)} still to pay` : 'Paid in full';
   };
 
@@ -83,7 +83,7 @@ function PurchaseView({ purchase }) {
           ['Warehouse', purchase.warehouse?.name],
           ['Date', formatDateTime(purchase.purchasedAt)],
           ['Note', purchase.note],
-          ['Voided', isVoid && `${formatDate(purchase.voidedAt)} by ${purchase.voidedBy}`],
+          ['Cancelled', isVoid && `${formatDate(purchase.voidedAt)} by ${purchase.voidedBy}`],
           ['Reason', purchase.voidReason],
         ]}
       />
@@ -105,7 +105,7 @@ function PurchaseView({ purchase }) {
       {isVoid ? null : (
         <div className="actions">
           <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit details</button>
-          <button type="button" className="btn danger-text" onClick={() => setOpen('void')}>Void purchase</button>
+          <button type="button" className="btn danger-text" onClick={() => setOpen('void')}>Cancel purchase</button>
         </div>
       )}
 
@@ -113,21 +113,21 @@ function PurchaseView({ purchase }) {
       {open === 'edit' ? <EditSheet purchase={purchase} onClose={close} /> : null}
       {open === 'void' ? (
         <VoidSheet
-          title="Void purchase"
+          title="Cancel purchase"
           path={`/purchases/${purchase._id}/void`}
           send={api.post}
           effect={`${formatNumber(purchase.quantity)} units leave stock and the money paid goes back into your totals.`}
-          message="Purchase voided"
+          message="Purchase cancelled"
           onClose={close}
         />
       ) : null}
       {open?.payment ? (
         <VoidSheet
-          title="Void payment"
+          title="Cancel payment"
           path={`/purchases/${purchase._id}/payments/${open.payment._id}/void`}
           send={api.post}
           effect={`${formatMoney(open.payment.amount)} becomes due to the supplier again.`}
-          message="Payment voided"
+          message="Payment cancelled"
           onClose={close}
         />
       ) : null}

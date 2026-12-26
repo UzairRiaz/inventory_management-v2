@@ -90,7 +90,7 @@ function EntryDetails({ entry, onEdit, onClose }) {
           ['Date', formatDateTime(entry.entryDate)],
           ['Item', entry.item?.name],
           ['Entered by', entry.source === 'backfill' ? 'Added later from old records' : entry.createdBy?.name],
-          ['Voided', entry.status === 'void' && `${formatDateTime(entry.voidedAt)} by ${entry.voidedBy}`],
+          ['Cancelled', entry.status === 'void' && `${formatDateTime(entry.voidedAt)} by ${entry.voidedBy}`],
           ['Reason', entry.voidReason],
         ]}
       />
@@ -110,16 +110,16 @@ function EntryDetails({ entry, onEdit, onClose }) {
       {canChange ? (
         <div className="actions">
           <button type="button" className="btn" onClick={onEdit}>Edit</button>
-          {isAdmin ? <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Void</button> : null}
+          {isAdmin ? <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Cancel entry</button> : null}
         </div>
       ) : null}
       {voiding ? (
         <VoidSheet
-          title="Void entry"
+          title="Cancel entry"
           path={`/ledger/${entry._id}/void`}
           send={api.post}
           effect="This entry leaves the cash book totals."
-          message="Entry voided"
+          message="Entry cancelled"
           onClose={() => setVoiding(false)}
           onDone={onClose}
         />
@@ -162,7 +162,7 @@ export default function CashBook() {
           { value: 'all', label: 'All' },
           { value: 'credit', label: 'Money in' },
           { value: 'debit', label: 'Money out' },
-          { value: 'void', label: 'Void' },
+          { value: 'void', label: 'Cancelled' },
         ]}
       />
       <Loaded query={query}>

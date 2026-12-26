@@ -54,7 +54,7 @@ export default function ItemSheet({ item, onClose, onSaved }) {
       {isRaw ? null : <Field label="Selling price"><MoneyInput value={form.sellingPrice} onChange={set('sellingPrice')} /></Field>}
       <Field label="Cost price" hint="Hidden from staff"><MoneyInput value={form.manufacturingPrice} onChange={set('manufacturingPrice')} /></Field>
       <Field label="Warn when stock falls to" hint="Optional"><NumberInput value={form.reorderLevel} onChange={set('reorderLevel')} /></Field>
-      <Field label="Code (SKU)" hint="Optional"><TextInput value={form.sku} onChange={set('sku')} autoComplete="off" /></Field>
+      <Field label="Code" hint="Optional"><TextInput value={form.sku} onChange={set('sku')} autoComplete="off" /></Field>
       <Field label="Tags" hint="Separate with commas"><TextInput value={form.tags} onChange={set('tags')} autoComplete="off" /></Field>
     </FormSheet>
   );

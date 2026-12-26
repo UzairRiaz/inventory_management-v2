@@ -8,6 +8,7 @@ import { List, Row } from '../components/List';
 import { useGet } from '../data';
 import { formatMoney, plural } from '../utils/format';
 import { SaleRow } from './Sales';
+import WhatsNew from './WhatsNew';
 
 const icon = (name) => <span className="row-icon"><Icon name={name} /></span>;
 
@@ -17,6 +18,7 @@ export default function Home() {
 
   return (
     <Page title={user.organizationName || 'Home'}>
+      <WhatsNew />
       <Loaded query={query}>
         {({ toReceive, toPay, today, lowStock, pendingRequests, recentSales }) => (
           <>

@@ -303,7 +303,7 @@ async function findOpenPurchase(req, session) {
     .populate('warehouse', 'name')
     .session(session);
   if (!purchase) throw notFound('Purchase not found');
-  if (purchase.status === 'void') throw badRequest('This purchase has been voided');
+  if (purchase.status === 'void') throw badRequest('This purchase has been cancelled');
   return purchase;
 }
 
@@ -338,7 +338,7 @@ const handleVoidPurchase = async (req, res, next) => {
       quantity: purchase.quantity,
       totalAmount: purchase.totalAmount,
     });
-    res.json({ message: 'Purchase voided and stock reversed', purchase });
+    res.json({ message: 'Purchase cancelled and stock taken back', purchase });
   } catch (err) {
     next(err);
   }
@@ -425,7 +425,7 @@ const handleVoidPayment = async (req, res, next) => {
       amount,
       remainingAmount: purchase.remainingAmount,
     });
-    res.json({ message: 'Payment voided', purchase });
+    res.json({ message: 'Payment cancelled', purchase });
   } catch (err) {
     next(err);
   }

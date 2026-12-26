@@ -216,18 +216,18 @@ export function Users() {
 const ACTIONS = {
   SALE_CREATE: 'Made a sale',
   SALE_UPDATE: 'Edited a sale',
-  SALE_VOID: 'Voided a sale',
+  SALE_VOID: 'Cancelled a sale',
   SALE_DELETE: 'Deleted a sale',
   SALE_PAYMENT_RECEIVED: 'Received a payment',
-  SALE_PAYMENT_VOID: 'Voided a payment',
+  SALE_PAYMENT_VOID: 'Cancelled a payment',
   RECEIPT_CREATE: 'Received a payment',
-  RECEIPT_VOID: 'Voided a payment',
+  RECEIPT_VOID: 'Cancelled a payment',
   CUSTOMER_PAYMENT: 'Received an old balance payment',
   STOCK_ADJUST: 'Adjusted stock',
   STOCK_CLEAR: 'Set stock to zero',
   LEDGER_CREATE: 'Added a cash book entry',
   LEDGER_UPDATE: 'Edited a cash book entry',
-  LEDGER_VOID: 'Voided a cash book entry',
+  LEDGER_VOID: 'Cancelled a cash book entry',
 };
 
 /** SOME_NEW_ACTION becomes "Some new action". */
@@ -252,6 +252,7 @@ export function Activity() {
   const [open, setOpen] = useState(null);
   return (
     <Page title="Activity" back="/org/menu">
+      <p className="hint">Kept for 90 days.</p>
       <Loaded query={query}>
         {(logs) =>
           logs.length === 0 ? <Empty title="Nothing yet" /> : (
