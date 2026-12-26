@@ -71,6 +71,29 @@ test('the cash book separates cash, bank and mobile wallets', async () => {
   assert.deepEqual((await shop.admin.get('/ledger?method=none')).body.map((entry) => entry.amount), [7]);
 });
 
+test('a cash sale can be corrected from cash to bank', async () => {
+  const shop = await createShop(api);
+  const { body: sale } = await shop.sell();
+  const methods = async () => (await shop.admin.get('/ledger')).body.map((entry) => entry.method);
+  assert.deepEqual(await methods(), ['cash']);
+  const { body: edited } = await shop.admin.put(`/sales/${sale._id}`, { method: 'bank' });
+  assert.deepEqual([edited.payments[0].method, await methods()], ['bank', ['bank']]);
+  // Earlier versions of the app do not send one, and must not change it.
+  await shop.admin.put(`/sales/${sale._id}`, { soldAt: '2026-06-01T08:00:00Z' });
+  assert.deepEqual(await methods(), ['bank']);
+});
+
+test('the statement keeps each payment with its own sale when times are the same', async () => {
+  const shop = await createShop(api);
+  const soldAt = '2026-06-01T08:00:00Z';
+  for (const quantity of [5, 3]) {
+    await shop.sell({ customerId: shop.customer._id, soldAt, items: [{ itemId: shop.item._id, quantity }] });
+  }
+  const { statement } = (await shop.admin.get(`/customers/${shop.customer._id}/account`)).body;
+  assert.deepEqual(statement.lines.map((line) => line.kind), ['sale', 'payment', 'sale', 'payment']);
+  assert.deepEqual(statement.lines.filter((line) => line.kind === 'payment').map((line) => line.balance), [500, 500]);
+});
+
 test('closing the day compares the drawer with the cash taken since the last count', async () => {
   const shop = await createShop(api);
   const early = (await shop.sell()).body;

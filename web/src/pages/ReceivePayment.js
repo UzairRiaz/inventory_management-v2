@@ -2,8 +2,8 @@ import React, { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
-import { Empty, ErrorNote, Loaded } from '../components/Feedback';
-import { Field, MoneyInput, PickerButton, TextInput } from '../components/Form';
+import { ErrorNote, Loaded } from '../components/Feedback';
+import { Field, MethodField, MoneyInput, PickerButton, TextInput } from '../components/Form';
 import { Page } from '../components/Layout';
 import { List, Row } from '../components/List';
 import { CustomerPicker } from '../components/Pickers';
@@ -26,26 +26,31 @@ function oldestFirst(amount, dues) {
   );
 }
 
-function PaymentForm({ dues, total, customerId, customerField }) {
+/** `held` is an advance the customer already has. */
+function PaymentForm({ dues, total, held, customer, customerField }) {
   const { api } = useAuth();
   const navigate = useNavigate();
   const { busy, error, setError, save } = useSave();
   // After a first try at saving, the message follows the form until it is right.
   const [checked, setChecked] = useState(false);
   const [amount, setAmount] = useState('');
+  const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const [paidAt, setPaidAt] = useState('');
   // Null means the automatic split. Otherwise, what was typed for each balance.
-  const [custom, setCustom] = useState(null);
+  const [typed, setTyped] = useState(null);
 
   const received = Number(amount || 0);
+  const extra = money(Math.max(0, received - total));
+  // With more than what is owed, everything is cleared and there is nothing to split.
+  const custom = extra > 0 ? null : typed;
+  const balanceAfter = money(total - held - received);
   const automatic = oldestFirst(received, dues);
   const appliedTo = (due) => (custom ? Number(custom[keyOf(due)] || 0) : automatic[keyOf(due)]);
-  const unsplit = money(received - dues.reduce((sum, due) => sum + appliedTo(due), 0));
+  const unsplit = money(received - extra - dues.reduce((sum, due) => sum + appliedTo(due), 0));
 
   const problem = () => {
     if (!(received > 0)) return 'Enter the amount received';
-    if (received > total) return `The balance is ${formatMoney(total)}. The payment cannot be more than that.`;
     const over = dues.find((due) => appliedTo(due) > due.due);
     if (over) return `${nameOf(over)} only has ${formatMoney(over.due)} due`;
     if (unsplit > 0) return `${formatMoney(unsplit)} is not assigned to anything yet`;
@@ -53,21 +58,30 @@ function PaymentForm({ dues, total, customerId, customerField }) {
     return '';
   };
 
+  const owes = () => {
+    if (held > 0) return `Has an advance of ${formatMoney(held)}`;
+    return total > 0 ? `Owes ${formatMoney(total)}` : 'Owes nothing';
+  };
+
   const submit = async () => {
     setChecked(true);
     if (problem()) return undefined;
     const saved = await save(
       {
-        customerId,
+        customerId: customer._id,
         amount: received,
+        method,
         note,
         ...(paidAt && { paidAt: fromDateTimeInput(paidAt) }),
         ...(custom && { allocations: dues.map((due) => ({ kind: due.kind, sale: due.sale, amount: appliedTo(due) })) }),
       },
       (body) => api.post('/receipts', body),
-      (receipt) => (receipt.balanceAfter > 0 ? `Payment saved. ${formatMoney(receipt.balanceAfter)} still due.` : 'Payment saved. Nothing left to pay.')
+      ({ balanceAfter: left }) => {
+        if (left > 0) return `Payment saved. ${formatMoney(left)} still due.`;
+        return left < 0 ? `Payment saved. The advance is now ${formatMoney(-left)}.` : 'Payment saved. Nothing left to pay.';
+      }
     );
-    if (saved) navigate(`/org/customers/${customerId}`, { replace: true });
+    if (saved) navigate(`/org/customers/${customer._id}`, { replace: true });
     return undefined;
   };
 
@@ -78,57 +92,70 @@ function PaymentForm({ dues, total, customerId, customerField }) {
       footer={
         <>
           <ErrorNote message={(checked && problem()) || error} />
-          <div className="footer-total"><span>Balance after</span><strong>{formatMoney(Math.max(0, total - received))}</strong></div>
+          <div className="footer-total">
+            <span>{balanceAfter < 0 ? 'Advance after' : 'Balance after'}</span>
+            <strong>{formatMoney(Math.abs(balanceAfter))}</strong>
+          </div>
           <button type="button" className="btn primary" onClick={submit} disabled={busy}>{busy ? 'Saving…' : 'Save payment'}</button>
         </>
       }
     >
       <div className="form">
         {customerField}
-        <Field label="Amount received" hint={`Owes ${formatMoney(total)}`}>
+        <Field label="Amount received" hint={owes()}>
           <MoneyInput className="input big" value={amount} onChange={(value) => { setAmount(value); setError(''); }} autoFocus />
         </Field>
-        {received !== total ? (
+        {extra > 0 ? (
+          <p className="note">
+            {total > 0 ? `This is ${formatMoney(extra)} more than owed. It` : `${customer.name} owes nothing. The money`} will be kept as an advance for the next sale.
+          </p>
+        ) : null}
+        {total > 0 && received !== total ? (
           <button type="button" className="btn small" onClick={() => setAmount(String(total))}>Full amount, {formatMoney(total)}</button>
         ) : null}
 
-        <List
-          title={custom ? 'Your split' : 'Goes to the oldest first'}
-          action={
-            <button
-              type="button"
-              className="link-btn"
-              onClick={() => setCustom(custom ? null : Object.fromEntries(dues.map((due) => [keyOf(due), automatic[keyOf(due)] ? String(automatic[keyOf(due)]) : ''])))}
-            >
-              {custom ? 'Use oldest first' : 'Change split'}
-            </button>
-          }
-        >
-          {dues.map((due) => {
-            const applied = appliedTo(due);
-            const left = money(due.due - applied);
-            if (custom) {
-              return (
-                <div className="row-block" key={keyOf(due)}>
-                  <Field label={nameOf(due)} hint={`${formatMoney(due.due)} due`}>
-                    <MoneyInput value={custom[keyOf(due)]} onChange={(value) => setCustom({ ...custom, [keyOf(due)]: value })} />
-                  </Field>
-                </div>
-              );
+        {dues.length > 0 ? (
+          <List
+            title={custom ? 'Your split' : 'Goes to the oldest first'}
+            action={
+              extra > 0 ? null : (
+                <button
+                  type="button"
+                  className="link-btn"
+                  onClick={() => setTyped(custom ? null : Object.fromEntries(dues.map((due) => [keyOf(due), automatic[keyOf(due)] ? String(automatic[keyOf(due)]) : ''])))}
+                >
+                  {custom ? 'Use oldest first' : 'Change split'}
+                </button>
+              )
             }
-            return (
-              <Row
-                key={keyOf(due)}
-                title={nameOf(due)}
-                sub={`${formatMoney(due.due)} due`}
-                end={applied > 0 ? formatMoney(applied) : '–'}
-                endSub={applied > 0 && (left > 0 ? `${formatMoney(left)} left` : <span className="good-text">Cleared</span>)}
-              />
-            );
-          })}
-        </List>
+          >
+            {dues.map((due) => {
+              const applied = appliedTo(due);
+              const left = money(due.due - applied);
+              if (custom) {
+                return (
+                  <div className="row-block" key={keyOf(due)}>
+                    <Field label={nameOf(due)} hint={`${formatMoney(due.due)} due`}>
+                      <MoneyInput value={custom[keyOf(due)]} onChange={(value) => setTyped({ ...custom, [keyOf(due)]: value })} />
+                    </Field>
+                  </div>
+                );
+              }
+              return (
+                <Row
+                  key={keyOf(due)}
+                  title={nameOf(due)}
+                  sub={`${formatMoney(due.due)} due`}
+                  end={applied > 0 ? formatMoney(applied) : '–'}
+                  endSub={applied > 0 && (left > 0 ? `${formatMoney(left)} left` : <span className="good-text">Cleared</span>)}
+                />
+              );
+            })}
+          </List>
+        ) : null}
 
-        <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} placeholder="e.g. Bank transfer" /></Field>
+        <MethodField value={method} onChange={setMethod} />
+        <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} placeholder="e.g. Cheque number" /></Field>
         {paidAt ? (
           <Field label="Date received">
             <input className="input" type="datetime-local" value={paidAt} max={toDateTimeInput(new Date())} onChange={(event) => setPaidAt(event.target.value)} />
@@ -165,11 +192,11 @@ export default function ReceivePayment() {
     />
   ) : null;
 
-  if (query.data?.total > 0) {
-    const { split, total } = query.data;
+  if (query.data) {
+    const { split, total, heldAdvance, customer } = query.data;
     return (
       <>
-        <PaymentForm key={customerId} dues={split} total={total} customerId={customerId} customerField={customerField} />
+        <PaymentForm key={customerId} dues={split} total={total} held={heldAdvance} customer={customer} customerField={customerField} />
         {picker}
       </>
     );
@@ -177,8 +204,7 @@ export default function ReceivePayment() {
   return (
     <Page title="Receive payment" back="/org/payments">
       <div className="form">
-        {!customerId || query.data ? customerField : null}
-        {customerId ? <Loaded query={query}>{() => <Empty title={`${query.data.customer.name} owes nothing`} />}</Loaded> : null}
+        {customerId ? <Loaded query={query}>{() => null}</Loaded> : customerField}
       </div>
       {picker}
     </Page>

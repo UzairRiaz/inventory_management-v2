@@ -4,7 +4,7 @@ import { withParams } from '../api';
 import { Empty, Loaded } from '../components/Feedback';
 import { Chips, SearchBox } from '../components/Form';
 import { Page } from '../components/Layout';
-import { List, Row } from '../components/List';
+import { balanceEnd, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
 import { useGet } from '../data';
 import { formatDate } from '../utils/dates';
@@ -43,8 +43,7 @@ export default function Customers() {
                   to={row.customerId ? `/org/customers/${row.customerId}` : withParams('/org/customers/unsaved', { name: row.name })}
                   title={row.name}
                   sub={row.customerId ? row.phone || (row.lastSaleAt && `Last sale ${formatDate(row.lastSaleAt)}`) : 'Not saved as a customer'}
-                  end={row.total > 0 ? formatMoney(row.total) : undefined}
-                  endSub={row.total > 0 ? 'owes' : <span className="good-text">Settled</span>}
+                  {...balanceEnd(row.total, <span className="good-text">Settled</span>)}
                 />
               ))}
             </List>

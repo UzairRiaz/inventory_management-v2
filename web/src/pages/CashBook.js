@@ -3,14 +3,14 @@ import { useNavigate } from 'react-router-dom';
 import { withParams } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, Loaded, LoadMore } from '../components/Feedback';
-import { Chips, Choice, Field, MoneyInput, SearchBox, TextInput } from '../components/Form';
+import { Chips, Choice, Field, MethodField, MoneyInput, SearchBox, SelectInput, TextInput } from '../components/Form';
 import { Page } from '../components/Layout';
 import { Badge, DayList, Facts, Row } from '../components/List';
 import { PeriodPicker, usePeriod } from '../components/Period';
 import { FormSheet, Sheet, VoidSheet } from '../components/Sheet';
 import { useGet, usePages, useSave } from '../data';
 import { formatDateTime, fromDateTimeInput, toDateTimeInput } from '../utils/dates';
-import { capitalize, formatMoney } from '../utils/format';
+import { capitalize, formatMoney, methodName, METHODS, unusualMethod } from '../utils/format';
 import { useSettled, useUrlState } from '../utils/hooks';
 
 const EXPENSES = ['Rent', 'Salary', 'Electricity', 'Transport', 'Other'];
@@ -23,6 +23,7 @@ function EntrySheet({ entry, onClose }) {
   const [amount, setAmount] = useState(entry ? String(entry.amount) : '');
   const [category, setCategory] = useState(entry?.category || '');
   const [description, setDescription] = useState(entry?.description || '');
+  const [method, setMethod] = useState(entry ? entry.method || '' : 'cash');
   const [entryDate, setEntryDate] = useState(startDate);
 
   const submit = async () => {
@@ -33,6 +34,7 @@ function EntrySheet({ entry, onClose }) {
       amount: Number(amount),
       category: type === 'debit' ? category : '',
       description: description.trim() || category,
+      ...(method && { method }),
       ...(entryDate !== startDate && { entryDate: fromDateTimeInput(entryDate) }),
     };
     const saved = await save(
@@ -48,6 +50,7 @@ function EntrySheet({ entry, onClose }) {
     <FormSheet title={entry ? 'Edit entry' : 'New entry'} onClose={onClose} onSubmit={submit} busy={busy} error={error}>
       <Choice label="Direction" value={type} onChange={setType} options={[{ value: 'debit', label: 'Money out' }, { value: 'credit', label: 'Money in' }]} />
       <Field label="Amount"><MoneyInput className="input big" value={amount} onChange={setAmount} /></Field>
+      <MethodField value={method} onChange={setMethod} />
       {type === 'debit' ? (
         <Chips
           label="Kind of expense"
@@ -87,6 +90,7 @@ function EntryDetails({ entry, onEdit, onClose }) {
           ['Amount', formatMoney(entry.amount)],
           ['For', entry.description],
           ['Kind', capitalize(entry.category)],
+          ['Paid with', methodName(entry.method || 'none')],
           ['Date', formatDateTime(entry.entryDate)],
           ['Item', entry.item?.name],
           ['Entered by', entry.source === 'backfill' ? 'Added later from old records' : entry.createdBy?.name],
@@ -131,28 +135,44 @@ function EntryDetails({ entry, onEdit, onClose }) {
 export default function CashBook() {
   const period = usePeriod();
   const [show, setShow] = useUrlState('show', 'all');
+  const [method, setMethod] = useUrlState('method', 'all');
   const [search, setSearch] = useUrlState('q');
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
 
+  const range = { ...period.range, method: method === 'all' ? '' : method };
   const filters = {
-    ...period.range,
+    ...range,
     q: useSettled(search.trim()),
     type: ['credit', 'debit'].includes(show) ? show : '',
     filter: show === 'void' ? 'void' : '',
   };
-  const totals = useGet(withParams('/ledger/profit/summary', period.range));
+  const totals = useGet(withParams('/ledger/profit/summary', range));
   const query = usePages(withParams('/ledger', filters));
 
   return (
     <Page title="Cash book" back="/org/menu" action={<button type="button" className="btn primary small" onClick={() => setAdding(true)}>Add entry</button>}>
       <PeriodPicker {...period} />
+      <SelectInput
+        aria-label="Paid with"
+        value={method}
+        onChange={setMethod}
+        options={[{ value: 'all', label: 'Cash, bank and all others' }, ...METHODS, { value: 'none', label: methodName('none') }]}
+      />
       <div className="figures wide">
         <div><span>Money in</span><strong className="good-text">{formatMoney(totals.data?.creditTotal)}</strong></div>
         <div><span>Money out</span><strong>{formatMoney(totals.data?.debitTotal)}</strong></div>
         <div><span>Difference</span><strong>{formatMoney(totals.data?.profit)}</strong></div>
       </div>
+      {method === 'all' && totals.data?.methods.length > 1 ? (
+        <Facts
+          items={totals.data.methods.map((row) => [
+            methodName(row.method),
+            [row.in > 0 && `${formatMoney(row.in)} in`, row.out > 0 && `${formatMoney(row.out)} out`].filter(Boolean).join(', '),
+          ])}
+        />
+      ) : null}
       <SearchBox value={search} onChange={setSearch} placeholder="Search entries" />
       <Chips
         label="Show"
@@ -176,7 +196,7 @@ export default function CashBook() {
                   title={entry.description}
                   sub={
                     <>
-                      {capitalize(entry.category)}{' '}
+                      {[capitalize(entry.category), unusualMethod(entry.method)].filter(Boolean).join(' · ')}{' '}
                       {entry.source === 'backfill' ? <Badge>Added later</Badge> : null}
                     </>
                   }

@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, ErrorNote, Loaded } from '../components/Feedback';
-import { Choice, Field, MoneyInput, PickerButton, SearchBox, SelectInput, Stepper } from '../components/Form';
+import { Choice, Field, MethodField, MoneyInput, PickerButton, SearchBox, SelectInput, Stepper } from '../components/Form';
 import { Icon } from '../components/Icon';
 import { Page, useGoBack } from '../components/Layout';
 import { List } from '../components/List';
@@ -84,7 +84,13 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       price: String(line.unitSellingPrice),
     }))
   );
+  const [discount, setDiscount] = useState(sale?.discount ? String(sale.discount) : '');
+  const [discounting, setDiscounting] = useState(Boolean(sale?.discount));
   const [payment, setPayment] = useState(sale?.paymentType === 'credit' ? 'later' : 'full');
+  const [method, setMethod] = useState(() =>
+    // Sales from older versions do not say how they were paid, so nothing is assumed.
+    sale?.paymentType === 'cash' ? sale.payments.find((row) => !row.fromAdvance)?.method || '' : 'cash'
+  );
   const [paidNow, setPaidNow] = useState('');
   const startDate = toDateTimeInput(sale?.soldAt);
   const [soldAt, setSoldAt] = useState(startDate);
@@ -98,13 +104,23 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
     return other ? ` · ${formatNumber(places[other._id])} in ${other.name}` : '';
   };
 
-  const total = money(lines.reduce((sum, line) => sum + lineTotal(line), 0));
+  const subtotal = money(lines.reduce((sum, line) => sum + lineTotal(line), 0));
+  const total = money(subtotal - Number(discount || 0));
+  const advance = customer?.total < 0 ? -customer.total : 0;
   const alreadyPaid = sale?.paymentType === 'credit' ? Number(sale.amountPaid || 0) : 0;
   const needsAccount = payment !== 'full' && customer?.walkIn;
+  /** What is left after the money paid now, before any advance. */
+  const dueNow = money(Math.max(0, total - (payment === 'part' ? Number(paidNow || 0) : 0)));
+  const customerDetail = () => {
+    if (customer?.walkIn) return 'Not saved as a customer';
+    if (customer?.total > 0) return `Already owes ${formatMoney(customer.total)}`;
+    return advance > 0 && `Has an advance of ${formatMoney(advance)}`;
+  };
 
   const setQuantity = (item, quantity) =>
     setLines((current) => {
-      if (Number(quantity) === 0 && quantity !== '') return current.filter((line) => line.itemId !== item._id);
+      // Only the number 0, from the − button, removes a line. Typing 0.5 starts with the text "0".
+      if (quantity === 0) return current.filter((line) => line.itemId !== item._id);
       if (current.some((line) => line.itemId === item._id)) {
         return current.map((line) => (line.itemId === item._id ? { ...line, quantity: String(quantity) } : line));
       }
@@ -121,6 +137,7 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       if (Number(line.quantity) > availableOf(line.itemId)) return `Only ${formatNumber(availableOf(line.itemId))} of ${line.name} in stock`;
       if (line.price === '') return `Enter the price of ${line.name}`;
     }
+    if (total < 0) return 'The discount is more than the bill';
     if (needsAccount) return 'Choose or add a saved customer to sell on credit';
     if (payment === 'part' && !(Number(paidNow) > 0)) return 'Enter the amount paid now';
     if (payment === 'part' && Number(paidNow) >= total) return 'That covers the whole sale. Choose Paid in full.';
@@ -135,6 +152,8 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       ...(customer.customerId ? { customerId: customer.customerId } : { customerName: customer.name }),
       paymentType: payment === 'full' ? 'cash' : 'credit',
       ...(payment === 'part' && { amountPaid: Number(paidNow) }),
+      ...(payment !== 'later' && method && { method }),
+      discount: Number(discount || 0),
       items: lines.map((line) => ({ itemId: line.itemId, quantity: Number(line.quantity), unitSellingPrice: Number(line.price) })),
       ...(!sale && { warehouseId }),
       ...(soldAt && soldAt !== startDate && { soldAt: fromDateTimeInput(soldAt) }),
@@ -173,7 +192,7 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
           <PickerButton
             value={customer?.name}
             placeholder="Choose customer or Walk-in"
-            detail={customer?.total > 0 ? `Already owes ${formatMoney(customer.total)}` : customer?.walkIn && 'Not saved as a customer'}
+            detail={customerDetail()}
             onClick={() => setOpen('customer')}
           />
         </Field>
@@ -209,6 +228,12 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
           </button>
         </List>
 
+        {discounting ? (
+          <Field label="Discount" hint={`Items ${formatMoney(subtotal)}`}><MoneyInput value={discount} onChange={setDiscount} /></Field>
+        ) : lines.length > 0 ? (
+          <button type="button" className="link-btn" onClick={() => setDiscounting(true)}>Give a discount?</button>
+        ) : null}
+
         <div className="field">
           <div className="field-label">Payment</div>
           <Choice
@@ -224,13 +249,21 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
           {needsAccount ? (
             <p className="note">A walk-in sale must be paid in full. <button type="button" className="link-btn" onClick={() => setOpen('customer')}>Choose a customer</button></p>
           ) : null}
+          {advance > 0 ? (
+            <p className="hint">
+              {payment === 'full'
+                ? `${customer.name} has an advance of ${formatMoney(advance)}. Choose Pay later to use it.`
+                : `${formatMoney(Math.min(advance, dueNow))} is taken from the advance of ${formatMoney(advance)}.`}
+            </p>
+          ) : null}
           {alreadyPaid > 0 && payment === 'later' ? <p className="hint">{formatMoney(alreadyPaid)} already paid.</p> : null}
         </div>
         {payment === 'part' ? (
-          <Field label="Paid now" hint={Number(paidNow) > 0 && Number(paidNow) < total ? `${formatMoney(total - Number(paidNow))} stays due` : undefined}>
+          <Field label="Paid now" hint={Number(paidNow) > 0 && dueNow > 0 ? `${formatMoney(Math.max(0, dueNow - advance))} stays due` : undefined}>
             <MoneyInput value={paidNow} onChange={setPaidNow} />
           </Field>
         ) : null}
+        {payment !== 'later' ? <MethodField value={method} onChange={setMethod} /> : null}
 
         {open === 'date' || soldAt ? (
           <Field label="Sale date">
@@ -249,7 +282,7 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
           availableOf={availableOf}
           elsewhereOf={elsewhereOf}
           onQuantity={setQuantity}
-          total={total}
+          total={subtotal}
           onClose={() => setOpen(null)}
         />
       ) : null}

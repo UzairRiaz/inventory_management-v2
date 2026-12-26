@@ -1,4 +1,5 @@
 import React, { useId, useState } from 'react';
+import { METHODS, roundQuantity } from '../utils/format';
 import { Icon } from './Icon';
 
 /** Label, input and hint. The input is passed as a child and gets the label's id. */
@@ -76,6 +77,16 @@ export function Choice({ label, value, onChange, options }) {
   );
 }
 
+/** Cash, bank or mobile wallet. */
+export function MethodField({ value, onChange }) {
+  return (
+    <div className="field">
+      <div className="field-label">Paid with</div>
+      <Choice label="Paid with" value={value} onChange={onChange} options={METHODS} />
+    </div>
+  );
+}
+
 /** Filters above a list. */
 export function Chips({ label, value, onChange, options }) {
   return (
@@ -113,16 +124,16 @@ export function SearchBox({ value, onChange, placeholder, autoFocus }) {
   );
 }
 
-/** Quantity with − and +. Going below 1 removes the line. */
+/** Quantity with − and +. Pressing − at 1 or less gives the number 0, which removes the line. */
 export function Stepper({ label, value, onChange, max }) {
   const quantity = Number(value || 0);
   return (
     <div className="stepper">
-      <button type="button" aria-label={`One less ${label}`} disabled={quantity <= 0} onClick={() => onChange(quantity > 1 ? quantity - 1 : 0)}>
+      <button type="button" aria-label={`One less ${label}`} disabled={quantity <= 0} onClick={() => onChange(quantity > 1 ? roundQuantity(quantity - 1) : 0)}>
         <Icon name="minus" size={18} />
       </button>
       <NumberInput value={value} onChange={onChange} aria-label={`Quantity of ${label}`} onFocus={(event) => event.target.select()} />
-      <button type="button" aria-label={`One more ${label}`} disabled={max !== undefined && quantity + 1 > max} onClick={() => onChange(quantity + 1)}>
+      <button type="button" aria-label={`One more ${label}`} disabled={max !== undefined && quantity + 1 > max} onClick={() => onChange(roundQuantity(quantity + 1))}>
         <Icon name="plus" size={18} />
       </button>
     </div>

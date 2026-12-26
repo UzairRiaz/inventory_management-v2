@@ -137,10 +137,11 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
     const paidWithSale = previousSoldAt && atSale.paidAt?.getTime() === previousSoldAt.getTime();
     atSale.amount = amount;
     if (paidWithSale) atSale.paidAt = sale.soldAt;
+    if (req.body.method) atSale.method = readMethod(req);
     if (atSale.ledgerEntry) {
       await LedgerEntry.updateOne(
         { _id: atSale.ledgerEntry, organization: sale.organization },
-        { $set: { amount, entryDate: atSale.paidAt, description } },
+        { $set: { amount, entryDate: atSale.paidAt, description, ...(req.body.method && { method: atSale.method }) } },
         { session }
       );
     }

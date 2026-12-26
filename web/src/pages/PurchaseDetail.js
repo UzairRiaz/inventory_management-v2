@@ -2,29 +2,31 @@ import React, { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Loaded } from '../components/Feedback';
-import { Field, MoneyInput, TextInput } from '../components/Form';
+import { Field, MethodField, MoneyInput, TextInput } from '../components/Form';
 import { Page } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { FormSheet, VoidSheet } from '../components/Sheet';
 import { useGet, useSave } from '../data';
 import { formatDate, formatDateTime, fromDateTimeInput, toDateTimeInput } from '../utils/dates';
-import { formatMoney, formatNumber } from '../utils/format';
+import { formatMoney, formatNumber, unusualMethod } from '../utils/format';
 
 function PaySheet({ purchase, onClose }) {
   const { api } = useAuth();
   const { busy, error, setError, save } = useSave();
   const [amount, setAmount] = useState(String(purchase.remainingAmount));
+  const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const submit = async () => {
     if (!(Number(amount) > 0)) return setError('Enter the amount paid');
-    const saved = await save({ amount: Number(amount), note }, (body) => api.post(`/purchases/${purchase._id}/payments`, body), 'Payment saved');
+    const saved = await save({ amount: Number(amount), method, note }, (body) => api.post(`/purchases/${purchase._id}/payments`, body), 'Payment saved');
     if (saved) onClose();
     return undefined;
   };
   return (
     <FormSheet title="Pay supplier" onClose={onClose} onSubmit={submit} busy={busy} error={error} submitLabel="Save payment">
       <Field label="Amount paid" hint={`${formatMoney(purchase.remainingAmount)} due`}><MoneyInput value={amount} onChange={setAmount} /></Field>
-      <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} placeholder="e.g. Bank transfer" /></Field>
+      <MethodField value={method} onChange={setMethod} />
+      <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} placeholder="e.g. Cheque number" /></Field>
     </FormSheet>
   );
 }
@@ -94,7 +96,7 @@ function PurchaseView({ purchase }) {
             <Row
               key={payment._id}
               title={formatDateTime(payment.paidAt)}
-              sub={[payment.recordedBy && `Recorded by ${payment.recordedBy}`, payment.note].filter(Boolean).join(' · ')}
+              sub={[payment.recordedBy && `Recorded by ${payment.recordedBy}`, unusualMethod(payment.method), payment.note].filter(Boolean).join(' · ')}
               end={formatMoney(payment.amount)}
               onClick={isVoid ? undefined : () => setOpen({ payment })}
             />

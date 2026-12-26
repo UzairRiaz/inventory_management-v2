@@ -1,13 +1,20 @@
 # Multi-tenant Ledger + Inventory App
 
-This project now follows the required role flows:
-- Super Admin: login, create organizations, assign organization admins
-- Organization Admin: manage users, ledger, inventory, notes, and view activity log
-- Organization User: login to org, view organization data, and request adjustments
+Stock, sales, customer balances and a cash book for many shops, built for phones.
 
-## Stack
-- Backend: Node.js, Express, MongoDB (Mongoose), JWT auth
-- Frontend: React Native (Expo) for web + Android + iOS
+- `backend`: Express and MongoDB (Mongoose), deployed on AWS Lambda
+- `web`: the app customers use (React, installable on phones)
+- `frontend`: an earlier Expo app, no longer supported
+
+## How it works
+
+- **Cancel, never delete.** Sales, purchases, payments and cash book entries are marked `void`. They stay in the database but leave every total.
+- **Customer payments** clear the oldest balance first, and the split can be changed. Money above what is owed is kept as an advance, which the next credit sale uses. Using an advance adds nothing to the cash book, because the money was recorded when it arrived.
+- **Discount** is taken off the whole sale. `sellingTotal` is the amount after it.
+- **Way of payment** is `cash`, `bank` or `wallet` (Easypaisa or JazzCash). Older records have none.
+- **Daily closing** compares the cash counted with what the last count left, plus cash in, minus cash out.
+- **Bills** are PDFs made on the phone (`web/src/bill.js`). They never show cost or profit.
+- **Activity logs** are deleted after 90 days once `expire-activity-logs.js --apply` has been run.
 
 ## Backend setup
 
@@ -55,18 +62,6 @@ sam local start-api --parameter-overrides \
 	JwtSecret='<your-jwt-secret>'
 ```
 
-## Frontend setup
-
-```bash
-cd frontend
-cp .env.example .env
-npm install
-npm run start
-```
-
-Set API URL:
-- `EXPO_PUBLIC_API_URL=http://localhost:5000`
-
 ## Web app setup
 
 ```bash
@@ -92,21 +87,40 @@ All protected APIs require:
 - `POST /api/superadmin/admins`
 - `POST /api/superadmin/organizations/with-admin`
 
-## Organization APIs (admin/manager/staff as allowed)
-- Users: `GET /api/users`, `POST /api/users` (admin only)
-- Inventory: `GET/POST /api/warehouses`, `GET/POST /api/items`, `GET /api/stock`, `POST /api/stock/adjust`
-- Sales: `GET/POST /api/sales`, `GET /api/sales/profit/summary`
-- Notes: `GET/POST /api/notes`
-- Ledger: `GET/POST/PUT/DELETE /api/ledger`, `GET /api/ledger/profit/summary`
-- Activity log: `GET /api/activity` (admin/manager)
+## Organization APIs
+- Users: `/api/users` (admin and manager)
+- Stock: `/api/warehouses`, `/api/items`, `/api/stock`
+- Sales: `/api/sales`, `/api/sales/profit/summary`
+- Customers and their payments: `/api/customers`, `/api/receipts`
+- Buying: `/api/purchases`, `/api/vendors` (admin and manager)
+- Cash book: `/api/ledger`, `/api/ledger/profit/summary` (admin and manager)
+- Daily closing: `/api/closings`, `/api/closings/current` (admin and manager)
+- Shop details for the bill: `/api/shop` (everyone reads, admin changes)
+- Other: `/api/dashboard`, `/api/notes`, `/api/activity`
 
-## Role behavior summary
-- Superadmin cannot access organization ledger/inventory/user-action flows.
-- Admin can create users (manager/staff), manage ledger/inventory/notes, and view activity.
-- Manager can manage ledger/inventory/notes and view activity.
-- Staff can view data and request adjustments from UI.
+## Roles
+- **Super admin** creates shops and their admins, and cannot open a shop's records.
+- **Admin** can do everything in the shop.
+- **Manager** can do everything except add or change users, change shop details and cancel cash book entries.
+- **Staff** sell, receive payments and request stock changes. They never see cost, profit, purchases or the cash book.
 
-## Frontend flow
-- Login selector screen (Super Admin Login / Organization Login)
-- Superadmin dashboard screen for organization + admin creation
-- Organization tabbed dashboard with role-specific screens
+## Tests
+
+```bash
+cd backend
+npm test
+```
+
+The tests start their own temporary MongoDB.
+
+## Maintenance scripts
+
+They are in `backend/scripts`. Each one explains itself at the top, refuses a database that is not local unless `--remote` is given, and changes nothing without `--apply`. Back up first.
+
+| Script | What it does |
+|---|---|
+| `verify-totals.js` | Prints the totals to compare before and after a release. Never writes. |
+| `scrub-activity-passwords.js` | Removes passwords that old versions wrote to the activity log |
+| `start-stock-history.js` | Gives existing stock a first line of history |
+| `backfill-ledger.js` | Adds cash book entries for old payments that had none |
+| `expire-activity-logs.js` | Deletes activity older than 90 days, from then on. Run it after the scrub script. |

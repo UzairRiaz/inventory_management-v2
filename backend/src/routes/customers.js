@@ -58,8 +58,19 @@ function buildStatement({ openingBalance, sales, payments, advances }) {
   const startingBalance = money(openingBalance + openingPaid);
   let balance = startingBalance;
   const order = { sale: 0, payment: 1 };
+  // Money taken with a sale comes right after it, even when two sales have the same time.
+  const timeOf = (value) => new Date(value).getTime();
+  const soldAt = new Map(sales.map((sale) => [String(sale._id), timeOf(sale.soldAt)]));
+  const groupOf = (row) => {
+    if (row.kind === 'sale') return String(row.id);
+    const withSale = !row.receipt && row.sale && soldAt.get(String(row.sale)) === timeOf(row.date);
+    return withSale ? String(row.sale) : '~';
+  };
   const lines = [...rows, ...paymentRows.values()]
-    .sort((a, b) => new Date(a.date) - new Date(b.date) || order[a.kind] - order[b.kind])
+    .sort(
+      (a, b) =>
+        timeOf(a.date) - timeOf(b.date) || groupOf(a).localeCompare(groupOf(b)) || order[a.kind] - order[b.kind]
+    )
     .map((row) => {
       balance = money(balance + row.charge - row.paid);
       return { ...row, balance };

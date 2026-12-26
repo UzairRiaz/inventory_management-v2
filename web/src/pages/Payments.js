@@ -7,14 +7,14 @@ import { Page } from '../components/Layout';
 import { DayList, Row } from '../components/List';
 import { usePages } from '../data';
 import { formatTime } from '../utils/dates';
-import { formatMoney } from '../utils/format';
+import { formatMoney, unusualMethod } from '../utils/format';
 import { useSettled, useUrlState } from '../utils/hooks';
 import PaymentSheet from './PaymentSheet';
 
 function purpose({ atSale, parts }) {
   if (atSale) return 'With the sale';
   if (parts.length > 1) return `Split over ${parts.length}`;
-  return parts[0].kind === 'opening' ? 'Old balance' : 'Credit sale';
+  return { opening: 'Old balance', advance: 'Advance' }[parts[0].kind] || 'Credit sale';
 }
 
 export default function Payments() {
@@ -34,7 +34,7 @@ export default function Payments() {
                   key={payment._id}
                   onClick={() => setOpen(payment)}
                   title={payment.customerName}
-                  sub={[formatTime(payment.paidAt), purpose(payment), !payment.atSale && payment.note].filter(Boolean).join(' · ')}
+                  sub={[formatTime(payment.paidAt), purpose(payment), unusualMethod(payment.method), !payment.atSale && payment.note].filter(Boolean).join(' · ')}
                   end={formatMoney(payment.amount)}
                 />
               )}

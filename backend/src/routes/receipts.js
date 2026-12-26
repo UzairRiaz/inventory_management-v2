@@ -246,7 +246,7 @@ async function voidReceipt(req, session) {
     const customer = await findCustomer(req, receipt.customer, session);
     if (money(customer.advance) < advance) {
       throw badRequest(
-        `${advance} of this payment was kept as an advance and is already used on a sale. Cancel that sale first.`
+        `Rs ${advance.toLocaleString('en-US')} of this payment was kept as an advance and is already used on a sale. Cancel that sale first.`
       );
     }
     customer.advance = money(customer.advance - advance);

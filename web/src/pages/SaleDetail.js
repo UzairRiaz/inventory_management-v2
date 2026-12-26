@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorNote, Loaded } from '../components/Feedback';
-import { Field, MoneyInput, TextInput } from '../components/Form';
+import { Field, MethodField, MoneyInput, TextInput } from '../components/Form';
 import { Icon } from '../components/Icon';
 import { Page } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
@@ -10,7 +10,7 @@ import { FormSheet, VoidSheet } from '../components/Sheet';
 import { useGet, useSave } from '../data';
 import { formatDate, formatDateTime } from '../utils/dates';
 import { downloadFile } from '../utils/download';
-import { billNumber, formatMoney, formatNumber } from '../utils/format';
+import { billNumber, formatMoney, formatNumber, money, unusualMethod } from '../utils/format';
 import PaymentSheet from './PaymentSheet';
 
 /** For old credit sales to a name that was never saved as a customer. */
@@ -18,29 +18,36 @@ function SalePaymentSheet({ sale, onClose }) {
   const { api } = useAuth();
   const { busy, error, save } = useSave();
   const [amount, setAmount] = useState(String(sale.remainingAmount));
+  const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const submit = async () => {
-    const saved = await save({ amount: Number(amount), note }, (body) => api.post(`/sales/${sale._id}/payments`, body), 'Payment saved');
+    const saved = await save({ amount: Number(amount), method, note }, (body) => api.post(`/sales/${sale._id}/payments`, body), 'Payment saved');
     if (saved) onClose();
   };
   return (
     <FormSheet title="Receive payment" onClose={onClose} onSubmit={submit} busy={busy} error={error} submitLabel="Save payment">
       <Field label="Amount received" hint={`Owes ${formatMoney(sale.remainingAmount)}`}><MoneyInput value={amount} onChange={setAmount} /></Field>
+      <MethodField value={method} onChange={setMethod} />
       <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} /></Field>
     </FormSheet>
   );
 }
 
 function BillButton({ sale }) {
-  const { user } = useAuth();
+  const { api, user } = useAuth();
+  const customerId = sale.customer?._id;
   const [state, setState] = useState('ready');
 
   const download = async () => {
     setState('busy');
     try {
       // Loaded on the first bill, so that opening the app stays fast.
-      const { createBill } = await import('../bill');
-      const bill = await createBill({ sale, shop: user.organizationName || 'Bill' });
+      const [{ createBill }, shop, account] = await Promise.all([
+        import('../bill'),
+        api.get('/shop'),
+        customerId ? api.get(`/customers/${customerId}/account`) : null,
+      ]);
+      const bill = await createBill({ sale, account, shop: { ...shop, name: shop.name || user.organizationName || 'Bill' } });
       downloadFile(bill, `Bill ${billNumber(sale)} ${sale.customer?.name || sale.customerName}.pdf`);
       setState('ready');
     } catch {
@@ -56,6 +63,11 @@ function BillButton({ sale }) {
       {state === 'failed' ? <ErrorNote message="The bill could not be made. Check your connection and try again." /> : null}
     </>
   );
+}
+
+function paymentLine({ fromAdvance, receivedBy, method, note }) {
+  if (fromAdvance) return 'From the customer’s advance';
+  return [receivedBy && `Received by ${receivedBy}`, unusualMethod(method), note].filter(Boolean).join(' · ');
 }
 
 function SaleView({ sale }) {
@@ -97,6 +109,12 @@ function SaleView({ sale }) {
             end={formatMoney(line.lineSellingTotal)}
           />
         ))}
+        {sale.discount > 0 ? (
+          <>
+            <Row title="Discount" sub={`From ${formatMoney(money(sale.sellingTotal + sale.discount))}`} end={`− ${formatMoney(sale.discount)}`} />
+            <div className="line-total"><span>Total</span><span>{formatMoney(sale.sellingTotal)}</span></div>
+          </>
+        ) : null}
       </List>
 
       {sale.payments.length > 0 ? (
@@ -105,7 +123,7 @@ function SaleView({ sale }) {
             <Row
               key={payment._id}
               title={formatDateTime(payment.paidAt)}
-              sub={[payment.receivedBy && `Received by ${payment.receivedBy}`, payment.note].filter(Boolean).join(' · ')}
+              sub={paymentLine(payment)}
               end={formatMoney(payment.amount)}
               onClick={() => setOpen({ payment })}
             />

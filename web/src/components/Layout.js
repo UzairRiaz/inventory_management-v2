@@ -15,13 +15,14 @@ const MAIN = [
 ];
 
 /** Everything outside the bottom bar. Staff only see what they can use. */
-export function menuFor(canManage) {
+export function menuFor({ canManage, isAdmin }) {
   const groups = [
     {
       title: 'Money',
       items: [
         { to: '/org/payments', label: 'Payments received', icon: 'payment' },
         canManage && { to: '/org/cashbook', label: 'Cash book', icon: 'book' },
+        canManage && { to: '/org/closing', label: 'Daily closing', icon: 'check' },
         canManage && { to: '/org/reports', label: 'Reports', icon: 'report' },
         { to: '/org/notes', label: 'Credit and debit notes', icon: 'note' },
       ],
@@ -36,6 +37,7 @@ export function menuFor(canManage) {
     {
       title: 'Setup',
       items: [
+        isAdmin && { to: '/org/shop', label: 'Shop details', icon: 'edit' },
         { to: '/org/warehouses', label: 'Warehouses', icon: 'warehouse' },
         canManage && { to: '/org/users', label: 'Users', icon: 'customers' },
         canManage && { to: '/org/activity', label: 'Activity', icon: 'history' },
@@ -57,6 +59,7 @@ function NewSheet({ onClose }) {
     ['/org/sales/new', 'New sale', 'sales'],
     ['/org/payments/new', 'Receive payment', 'payment'],
     canManage && ['/org/purchases/new', 'New purchase', 'purchase'],
+    canManage && ['/org/closing', 'Close the day', 'check'],
     ['/org/stock/adjust', canManage ? 'Adjust stock' : 'Request stock change', 'stock'],
   ].filter(Boolean);
 
@@ -84,14 +87,14 @@ const NavItem = ({ to, label, icon }) => (
 );
 
 export default function Layout() {
-  const { user, canManage } = useAuth();
+  const { user, canManage, isAdmin } = useAuth();
   const { pathname } = useLocation();
   const [creating, setCreating] = useState(false);
   useScrollMemory();
   useKeyboardInset();
 
   // Forms have their own Save bar, and a stray tap here would lose what was typed.
-  const isForm = /\/(new|edit|adjust)$/.test(pathname);
+  const isForm = /\/(new|edit|adjust|closing)$/.test(pathname);
 
   return (
     <div className="app">
@@ -99,7 +102,7 @@ export default function Layout() {
         <div className="side-name">{user.organizationName || 'Inventory'}</div>
         <button type="button" className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={18} />New</button>
         {MAIN.map((item) => <NavItem key={item.to} {...item} />)}
-        {menuFor(canManage).map((group) => (
+        {menuFor({ canManage, isAdmin }).map((group) => (
           <React.Fragment key={group.title}>
             <div className="side-title">{group.title}</div>
             {group.items.map((item) => <NavItem key={item.to} {...item} />)}

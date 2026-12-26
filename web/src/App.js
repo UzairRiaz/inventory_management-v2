@@ -7,6 +7,7 @@ import Layout from './components/Layout';
 import { createQueryClient } from './data';
 import AdjustStock from './pages/AdjustStock';
 import CashBook from './pages/CashBook';
+import Closing from './pages/Closing';
 import CustomerAccount, { UnsavedCustomer } from './pages/CustomerAccount';
 import Customers from './pages/Customers';
 import Home from './pages/Home';
@@ -22,6 +23,7 @@ import SaleDetail from './pages/SaleDetail';
 import { EditSale, NewSale } from './pages/SaleForm';
 import Sales from './pages/Sales';
 import { Account, Activity, Menu, Notes, SuperAdmin, Users, Warehouses } from './pages/Setup';
+import ShopDetails from './pages/ShopDetails';
 import Stock from './pages/Stock';
 import Suppliers, { SupplierAccount } from './pages/Suppliers';
 
@@ -49,6 +51,11 @@ function LoginOnly({ children }) {
 function ManagerOnly({ children }) {
   const { canManage } = useAuth();
   return canManage ? children : <Navigate to="/org/home" replace />;
+}
+
+function AdminOnly({ children }) {
+  const { isAdmin } = useAuth();
+  return isAdmin ? children : <Navigate to="/org/home" replace />;
 }
 
 const manager = (page) => <ManagerOnly>{page}</ManagerOnly>;
@@ -106,6 +113,8 @@ function AppRoutes() {
         <Route path="suppliers" element={manager(<Suppliers />)} />
         <Route path="suppliers/account" element={manager(<SupplierAccount />)} />
         <Route path="cashbook" element={manager(<CashBook />)} />
+        <Route path="closing" element={manager(<Closing />)} />
+        <Route path="shop" element={<AdminOnly><ShopDetails /></AdminOnly>} />
         <Route path="reports" element={manager(<Reports />)} />
         <Route path="notes" element={<Notes />} />
         <Route path="warehouses" element={<Warehouses />} />

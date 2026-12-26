@@ -17,10 +17,10 @@ const addButton = (label, onClick) => <button type="button" className="btn small
 // ── Menu ──────────────────────────────────────────────────
 
 export function Menu() {
-  const { canManage, signOut } = useAuth();
+  const { canManage, isAdmin, signOut } = useAuth();
   return (
     <Page title="Menu" back="/org/home">
-      {menuFor(canManage).map((group) => (
+      {menuFor({ canManage, isAdmin }).map((group) => (
         <List key={group.title} title={group.title}>
           {group.items.map((item) => (
             <Row key={item.to} to={item.to} title={item.label} leading={<span className="row-icon"><Icon name={item.icon} /></span>} />
@@ -228,12 +228,14 @@ const ACTIONS = {
   LEDGER_CREATE: 'Added a cash book entry',
   LEDGER_UPDATE: 'Edited a cash book entry',
   LEDGER_VOID: 'Cancelled a cash book entry',
+  CASH_CLOSING: 'Closed the day',
+  SHOP_UPDATE: 'Changed the shop details',
 };
 
 /** SOME_NEW_ACTION becomes "Some new action". */
 const actionName = (type) => ACTIONS[type] || capitalize(String(type || '').replace(/_/g, ' ').toLowerCase());
 
-const DETAIL_NAMES = { sellingTotal: 'Total', totalAmount: 'Total', amount: 'Amount', incomingAmount: 'Amount', remainingAmount: 'Still due' };
+const DETAIL_NAMES = { sellingTotal: 'Total', totalAmount: 'Total', amount: 'Amount', incomingAmount: 'Amount', remainingAmount: 'Still due', counted: 'Cash counted', difference: 'Difference', takenOut: 'Taken out' };
 
 function activityFacts({ details = {} }) {
   return [

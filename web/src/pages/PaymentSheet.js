@@ -3,7 +3,9 @@ import { useAuth } from '../auth/AuthContext';
 import { Facts } from '../components/List';
 import { Sheet, VoidSheet } from '../components/Sheet';
 import { formatDateTime } from '../utils/dates';
-import { formatMoney } from '../utils/format';
+import { formatMoney, methodName } from '../utils/format';
+
+const PART_NAMES = { opening: 'Old balance', advance: 'Kept as advance' };
 
 function voidPath({ receipt, sale, customer, id }) {
   if (receipt) return `/receipts/${receipt}/void`;
@@ -12,29 +14,33 @@ function voidPath({ receipt, sale, customer, id }) {
 
 /**
  * Details of a payment, with Cancel for managers. `payment` has id, amount, date and either
- * receipt, sale or customer. `fixed` payments belong to a sale paid in full.
+ * receipt, sale or customer. `fixed` payments belong to a sale paid in full, and
+ * `fromAdvance` ones came from money the customer paid earlier.
  */
 export default function PaymentSheet({ payment, onClose }) {
   const { api, canManage } = useAuth();
   const [voiding, setVoiding] = useState(false);
   const parts = payment.parts || [];
+  const canCancel = canManage && !payment.fixed && !payment.fromAdvance;
 
   return (
-    <Sheet title="Payment" onClose={onClose}>
+    <Sheet title={payment.fromAdvance ? 'Paid from advance' : 'Payment'} onClose={onClose}>
       <Facts
         items={[
           ['Amount', formatMoney(payment.amount)],
           ['Customer', payment.customerName],
+          ['Paid with', methodName(payment.method)],
           ['Date', formatDateTime(payment.date)],
           ['Received by', payment.receivedBy],
-          ['Note', payment.note],
-          ...(parts.length > 1
-            ? parts.map((part, index) => [part.kind === 'opening' ? 'Old balance' : `Sale ${index + 1}`, formatMoney(part.amount)])
+          ['Note', !payment.fromAdvance && payment.note],
+          ...(parts.length > 1 || parts[0]?.kind === 'advance'
+            ? parts.map((part, index) => [PART_NAMES[part.kind] || `Sale ${index + 1}`, formatMoney(part.amount)])
             : []),
         ]}
       />
-      {payment.fixed && canManage ? <p className="hint">This was paid with the sale. To change it, edit the sale.</p> : null}
-      {canManage && !payment.fixed ? (
+      {payment.fromAdvance ? <p className="hint">The customer paid this earlier. To give it back to their advance, cancel the sale.</p> : null}
+      {payment.fixed && !payment.fromAdvance && canManage ? <p className="hint">This was paid with the sale. To change it, edit the sale.</p> : null}
+      {canCancel ? (
         <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Cancel payment</button>
       ) : null}
       {voiding ? (

@@ -5,7 +5,7 @@ import { formatMoney, formatNumber, matches, sameText } from '../utils/format';
 import { Empty, Loaded } from './Feedback';
 import { Field, MoneyInput, SearchBox, TextInput } from './Form';
 import { Icon } from './Icon';
-import { List, Row } from './List';
+import { balanceEnd, List, Row } from './List';
 import { FormSheet, Sheet } from './Sheet';
 
 const plusIcon = <span className="row-icon"><Icon name="plus" /></span>;
@@ -58,7 +58,7 @@ export function CustomerSheet({ customer, name = '', onClose, onSaved }) {
 
 /**
  * Chooses a customer. With `allowWalkIn` a name can be used once without saving it,
- * and `owing` shows only customers who owe something.
+ * and `owing` lists the customers who owe something first.
  */
 export function CustomerPicker({ allowWalkIn, owing, onPick, onClose }) {
   const query = useGet('/customers/balances');
@@ -76,8 +76,10 @@ export function CustomerPicker({ allowWalkIn, owing, onPick, onClose }) {
       <SearchBox value={search} onChange={setSearch} placeholder="Search or type a new name" />
       <Loaded query={query}>
         {(customers) => {
-          const saved = customers.filter((row) => row.customerId && (!owing || row.total > 0));
-          const found = saved.filter((row) => matches(typed, row.name, row.phone));
+          const found = customers.filter((row) => row.customerId && matches(typed, row.name, row.phone));
+          const groups = owing
+            ? [['Customers who owe', found.filter((row) => row.total > 0)], ['Other customers', found.filter((row) => row.total <= 0)]]
+            : [['Saved customers', found]];
           const known = customers.some((row) => row.customerId && sameText(row.name, typed));
           return (
             <>
@@ -95,21 +97,16 @@ export function CustomerPicker({ allowWalkIn, owing, onPick, onClose }) {
                   ) : null}
                 </List>
               ) : null}
-              {found.length > 0 ? (
-                <List title={owing ? 'Customers who owe' : 'Saved customers'}>
-                  {found.map((row) => (
-                    <Row
-                      key={row.customerId}
-                      title={row.name}
-                      sub={row.phone}
-                      end={row.total > 0 ? formatMoney(row.total) : undefined}
-                      endSub={row.total > 0 ? 'owes' : undefined}
-                      onClick={() => pick(row)}
-                    />
-                  ))}
-                </List>
-              ) : null}
-              {found.length === 0 && owing ? <Empty title={typed ? 'No match' : 'Nobody owes anything'} /> : null}
+              {groups
+                .filter(([, rows]) => rows.length > 0)
+                .map(([title, rows]) => (
+                  <List key={title} title={title}>
+                    {rows.map((row) => (
+                      <Row key={row.customerId} title={row.name} sub={row.phone} {...balanceEnd(row.total)} onClick={() => pick(row)} />
+                    ))}
+                  </List>
+                ))}
+              {found.length === 0 && owing ? <Empty title={typed ? 'No match' : 'No customers yet'} /> : null}
             </>
           );
         }}

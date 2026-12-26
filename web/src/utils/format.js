@@ -1,14 +1,28 @@
-const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const numbers = new Intl.NumberFormat('en-US', { maximumFractionDigits: 3 });
+const amounts = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 
+/** For quantities, which can have up to 3 decimals. */
 export const formatNumber = (value) => numbers.format(Number(value || 0));
 
 export function formatMoney(value) {
   const amount = Number(value || 0);
-  return `${amount < 0 ? '−' : ''}Rs ${formatNumber(Math.abs(amount))}`;
+  return `${amount < 0 ? '−' : ''}Rs ${amounts.format(Math.abs(amount))}`;
 }
+
+/** A customer's balance in words. Below zero, it is money they paid in advance. */
+export const formatBalance = (balance) => (balance < 0 ? `Advance ${formatMoney(-balance)}` : `Balance ${formatMoney(balance)}`);
+
+const METHOD_NAMES = { cash: 'Cash', bank: 'Bank', wallet: 'Easypaisa / JazzCash', none: 'Not recorded' };
+export const METHODS = ['cash', 'bank', 'wallet'].map((value) => ({ value, label: METHOD_NAMES[value] }));
+export const methodName = (method) => METHOD_NAMES[method];
+/** For lists, where cash is the usual case and needs no words. */
+export const unusualMethod = (method) => (method && method !== 'cash' ? METHOD_NAMES[method] : '');
 
 /** Rounds to 2 decimals, the same way the API does. */
 export const money = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
+
+/** Rounds to 3 decimals, the same way the API does. */
+export const roundQuantity = (value) => Math.round(Number(value || 0) * 1000) / 1000;
 
 /** A short number for a sale, made from its id so that old sales have one too. */
 export const billNumber = (sale) => sale._id.slice(-6).toUpperCase();

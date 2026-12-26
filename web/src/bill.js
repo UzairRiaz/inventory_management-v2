@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { formatFullDate } from './utils/dates';
 import { billNumber, formatMoney, formatNumber, money } from './utils/format';
+import { balancesAtSale } from './utils/statement';
 
 // Sizes are in points: an A4 page is 595 x 842. Distances are measured from the top.
 const PAGE = { width: 595.28, height: 841.89 };
@@ -101,10 +102,16 @@ async function createPen(pdf) {
 /** The top of the first page. A letterhead would replace this. Returns where the bill continues. */
 async function drawHeader(pen, page, { shop }) {
   let y = 60;
-  for (const line of pen.wrap(shop, 380, 20, true)) {
+  for (const line of pen.wrap(shop.name, 380, 20, true)) {
     await pen.write(page, line, { x: LEFT, y, size: 20, bold: true });
     y += 25;
   }
+  y -= 7;
+  for (const line of [shop.address, shop.phone].filter(Boolean).flatMap((text) => pen.wrap(text, 380, 10))) {
+    await pen.write(page, line, { x: LEFT, y, color: MUTED });
+    y += 14;
+  }
+  y += 7;
   await pen.write(page, 'BILL', { x: RIGHT, y: 60, size: 20, bold: true, color: MUTED, align: 'right' });
   pen.rule(page, y - 8);
   return y + 14;
@@ -138,8 +145,34 @@ async function drawColumnNames(pen, page, y) {
   return y + 25;
 }
 
+/**
+ * The figures at the end, as [label, amount, bold]. They stay the same when an old bill is
+ * printed again. Only the last line then says what the customer owes today.
+ */
+function totalsOf({ sale, account }) {
+  const rows = [];
+  if (sale.discount > 0) rows.push(['Subtotal', money(sale.sellingTotal + sale.discount)], ['Discount', -sale.discount]);
+  rows.push(['Total', sale.sellingTotal, true]);
+
+  const balances = account && balancesAtSale(account.statement, sale._id);
+  if (!balances) {
+    const due = Number(sale.remainingAmount || 0);
+    return [...rows, ['Paid', money(sale.sellingTotal - due)], ['Balance due', due, true]];
+  }
+
+  const { before, paid, after } = balances;
+  rows.push(['Paid', paid]);
+  if (before !== 0) rows.push([before > 0 ? 'Previous balance' : 'Advance before this bill', Math.abs(before)]);
+  if (after < 0) rows.push(['Advance left', -after, true]);
+  else rows.push([before === 0 ? 'Balance due' : 'Total owed', after, true]);
+
+  const today = account.summary.balance;
+  if (today !== after) rows.push([`${today < 0 ? 'Advance' : 'Owed'} today, ${formatFullDate(new Date())}`, Math.abs(today)]);
+  return rows;
+}
+
 /** Makes the customer's bill for a sale. It never includes cost or profit. */
-export async function createBill({ sale, shop }) {
+export async function createBill({ sale, shop, account }) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Bill ${billNumber(sale)}`);
   const pen = await createPen(pdf);
@@ -168,22 +201,23 @@ export async function createBill({ sale, shop }) {
     y += 11;
   }
 
-  const due = Number(sale.remainingAmount || 0);
-  const totals = [
-    ['Total', sale.sellingTotal],
-    ['Paid', money(sale.sellingTotal - due)],
-    ['Balance due', due],
-  ];
-  if (y + totals.length * 20 > BOTTOM) {
+  const totals = totalsOf({ sale, account });
+  const notes = shop.billNote ? pen.wrap(shop.billNote, RIGHT - LEFT, 10) : [];
+  if (y + totals.length * 20 + notes.length * 14 + 24 > BOTTOM) {
     page = addPage();
     y = 60;
   }
   y += 8;
-  for (const [label, amount] of totals) {
-    const bold = label !== 'Paid';
-    await pen.write(page, label, { x: 350, y, size: 11, bold });
-    await pen.write(page, formatMoney(amount), { x: RIGHT, y, size: 11, bold, align: 'right' });
+  for (const [label, amount, bold] of totals) {
+    await pen.write(page, label, { x: 320, y, size: 11, bold });
+    await pen.write(page, formatMoney(amount).replace('−', '-'), { x: RIGHT, y, size: 11, bold, align: 'right' });
     y += 20;
+  }
+
+  y += 16;
+  for (const line of notes) {
+    await pen.write(page, line, { x: LEFT, y, color: MUTED });
+    y += 14;
   }
 
   const pages = pdf.getPages();

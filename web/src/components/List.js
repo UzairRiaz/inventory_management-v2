@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { dayLabel, toDateInput } from '../utils/dates';
+import { formatMoney } from '../utils/format';
 import { Icon } from './Icon';
 
 export function Badge({ tone, children }) {
@@ -28,6 +29,13 @@ export function Row({ to, onClick, title, sub, end, endSub, leading }) {
   if (to) return <Link className="row" to={to}>{content}</Link>;
   if (onClick) return <button type="button" className="row" onClick={onClick}>{content}</button>;
   return <div className="row">{content}</div>;
+}
+
+/** The right side of a customer's row: what they owe, or what they paid in advance. */
+export function balanceEnd(total, settled) {
+  if (total > 0) return { end: formatMoney(total), endSub: 'owes' };
+  if (total < 0) return { end: formatMoney(-total), endSub: <span className="good-text">advance</span> };
+  return { endSub: settled };
 }
 
 export function List({ title, action, children }) {

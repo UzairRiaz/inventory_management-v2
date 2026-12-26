@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, ErrorNote, Loaded } from '../components/Feedback';
-import { Choice, Field, MoneyInput, NumberInput, PickerButton, SelectInput, TextInput } from '../components/Form';
+import { Choice, Field, MethodField, MoneyInput, NumberInput, PickerButton, SelectInput, TextInput } from '../components/Form';
 import { Page } from '../components/Layout';
 import { ItemPicker } from '../components/Pickers';
 import { useSave } from '../data';
@@ -29,6 +29,7 @@ function PurchaseEditor({ stock }) {
   const [quantity, setQuantity] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
   const [paymentType, setPaymentType] = useState('cash');
+  const [method, setMethod] = useState('cash');
   const [note, setNote] = useState('');
   const [purchasedAt, setPurchasedAt] = useState('');
   const [open, setOpen] = useState(null);
@@ -64,6 +65,7 @@ function PurchaseEditor({ stock }) {
         quantity: Number(quantity),
         unitPrice: Number(unitPrice),
         paymentType,
+        ...(paymentType === 'cash' && { method }),
         note,
         ...(purchasedAt && { purchasedAt: fromDateTimeInput(purchasedAt) }),
       },
@@ -144,6 +146,7 @@ function PurchaseEditor({ stock }) {
             options={[{ value: 'cash', label: 'Paid in full' }, { value: 'credit', label: 'Pay later' }]}
           />
         </div>
+        {paymentType === 'cash' ? <MethodField value={method} onChange={setMethod} /> : null}
         <Field label="Note" hint="Optional"><TextInput value={note} onChange={setNote} placeholder="e.g. Bill number" /></Field>
         {purchasedAt ? (
           <Field label="Purchase date">

@@ -9,26 +9,13 @@ import { Facts, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
 import { useGet } from '../data';
 import { formatDate } from '../utils/dates';
-import { formatMoney, whatsAppLink } from '../utils/format';
+import { formatBalance, formatMoney, unusualMethod, whatsAppLink } from '../utils/format';
+import { joinPaymentsAtSale } from '../utils/statement';
 import PaymentSheet from './PaymentSheet';
 import { SaleRow } from './Sales';
 
 const FIRST_LINES = 30;
 const SHARED_LINES = 15;
-
-/** Shows money taken with a sale on the sale's own line. */
-function joinPaymentsAtSale(lines) {
-  const joined = [];
-  for (const line of lines) {
-    const last = joined[joined.length - 1];
-    if (line.kind === 'payment' && last?.kind === 'sale' && last.id === line.sale && last.date === line.date) {
-      joined[joined.length - 1] = { ...last, paid: last.paid + line.paid, balance: line.balance };
-    } else {
-      joined.push(line);
-    }
-  }
-  return joined;
-}
 
 function statementText({ customer, lines, startingBalance, total, shop }) {
   const shown = lines.slice(-SHARED_LINES);
@@ -39,12 +26,14 @@ function statementText({ customer, lines, startingBalance, total, shop }) {
     `Statement for ${customer.name}`,
     shop && `From ${shop}, ${formatDate(new Date())}`,
     '',
-    `Balance before: ${formatMoney(before)}`,
-    ...shown.map((line) => `${formatDate(line.date)}: ${amounts(line)}. Balance ${formatMoney(line.balance)}`),
+    `Before: ${formatBalance(before)}`,
+    ...shown.map((line) => `${formatDate(line.date)}: ${amounts(line)}. ${formatBalance(line.balance)}`),
     '',
-    total > 0 ? `Amount due: ${formatMoney(total)}` : 'Nothing is due. Thank you!',
+    total > 0 && `Amount due: ${formatMoney(total)}`,
+    total < 0 && `Nothing is due. You have an advance of ${formatMoney(-total)}.`,
+    total === 0 && 'Nothing is due. Thank you!',
   ]
-    .filter((line) => line !== undefined && line !== null)
+    .filter((line) => typeof line === 'string')
     .join('\n');
 }
 
@@ -54,7 +43,7 @@ function AccountView({ account }) {
   const [open, setOpen] = useState(null);
   const [showAll, setShowAll] = useState(false);
   const { customer, summary, statement } = account;
-  const total = summary.totalOutstanding;
+  const total = summary.balance;
 
   const lines = useMemo(() => joinPaymentsAtSale(statement.lines), [statement.lines]);
   const newestFirst = useMemo(() => [...lines].reverse(), [lines]);
@@ -79,13 +68,14 @@ function AccountView({ account }) {
   return (
     <>
       <div className={`balance${total > 0 ? '' : ' settled'}`}>
-        <div className="balance-label">{total > 0 ? 'Owes you' : 'Balance'}</div>
-        <div className="balance-amount">{total > 0 ? formatMoney(total) : 'Nothing due'}</div>
+        <div className="balance-label">{total > 0 ? 'Owes you' : total < 0 ? 'Paid in advance' : 'Balance'}</div>
+        <div className="balance-amount">{total === 0 ? 'Nothing due' : formatMoney(Math.abs(total))}</div>
+        {total < 0 ? <div className="balance-sub">Used on the next credit sale</div> : null}
         {summary.openingBalance > 0 ? <div className="balance-sub">Includes old balance of {formatMoney(summary.openingBalance)}</div> : null}
       </div>
 
       <div className="actions">
-        {total > 0 ? <Link className="btn primary" to={`/org/payments/new?customer=${customer._id}`}>Receive payment</Link> : null}
+        <Link className={`btn${total > 0 ? ' primary' : ''}`} to={`/org/payments/new?customer=${customer._id}`}>Receive payment</Link>
         <Link className={`btn${total > 0 ? '' : ' primary'}`} to={`/org/sales/new?customer=${customer._id}`}>New sale</Link>
       </div>
 
@@ -107,16 +97,16 @@ function AccountView({ account }) {
                 title="Sale"
                 sub={`${formatDate(line.date)}${line.paid > 0 ? ` · ${formatMoney(line.paid)} paid` : ''}`}
                 end={formatMoney(line.charge)}
-                endSub={`Balance ${formatMoney(line.balance)}`}
+                endSub={formatBalance(line.balance)}
               />
             ) : (
               <Row
                 key={line.id}
                 onClick={() => setOpen(line)}
                 title="Payment"
-                sub={[formatDate(line.date), line.note].filter(Boolean).join(' · ')}
+                sub={[formatDate(line.date), unusualMethod(line.method), line.note].filter(Boolean).join(' · ')}
                 end={<span className="good-text">− {formatMoney(line.paid)}</span>}
-                endSub={`Balance ${formatMoney(line.balance)}`}
+                endSub={formatBalance(line.balance)}
               />
             )
           )}
