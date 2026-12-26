@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { deletedFields } from '../utils/deleted.js';
 
 const warehouseSchema = new mongoose.Schema(
   {
@@ -10,6 +11,7 @@ const warehouseSchema = new mongoose.Schema(
     },
     name: { type: String, required: true, trim: true },
     location: { type: String, trim: true },
+    ...deletedFields,
   },
   { timestamps: true }
 );

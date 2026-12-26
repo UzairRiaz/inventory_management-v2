@@ -7,6 +7,7 @@ import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Receipt } from '../models/Receipt.js';
 import { Sale } from '../models/Sale.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted, NOT_DELETED, refuseDeleted } from '../utils/deleted.js';
 import { customerBalances, useAdvance } from '../utils/dues.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
@@ -83,7 +84,7 @@ router.use(requireTenant);
 
 router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
-    const customers = await Customer.find(withTenantFilter(req)).sort({ createdAt: -1 });
+    const customers = await Customer.find(withTenantFilter(req, NOT_DELETED)).sort({ createdAt: -1 });
     res.json(customers);
   } catch (error) {
     next(error);
@@ -232,6 +233,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
         openingBalance,
         isActive: customer.isActive,
         createdAt: customer.createdAt,
+        deletedAt: customer.deletedAt,
+        deletedBy: customer.deletedBy,
       },
       summary: {
         openingBalance,
@@ -299,6 +302,7 @@ router.post('/', requireRoles('admin', 'manager', 'staff'), async (req, res, nex
 
 router.put('/:customerId', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
+    await refuseDeleted(Customer, withTenantFilter(req, { _id: req.params.customerId }));
     const customer = await Customer.findOneAndUpdate(
       withTenantFilter(req, { _id: req.params.customerId }),
       {
@@ -339,6 +343,7 @@ async function receiveOpeningBalancePayment(req, session) {
 
   const customer = await Customer.findOne({ _id: req.params.customerId, organization }).session(session);
   if (!customer) throw notFound('Customer not found');
+  assertNotDeleted(customer);
 
   const openingBalanceBefore = money(customer.openingBalance);
   if (amount > openingBalanceBefore) {

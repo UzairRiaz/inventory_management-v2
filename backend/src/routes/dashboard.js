@@ -7,6 +7,7 @@ import { Purchase } from '../models/Purchase.js';
 import { Sale } from '../models/Sale.js';
 import { Stock } from '../models/Stock.js';
 import { StockRequest } from '../models/StockRequest.js';
+import { NOT_DELETED } from '../utils/deleted.js';
 import { customerBalances } from '../utils/dues.js';
 import { businessToday, dateRange, money } from '../utils/values.js';
 import { ACTIVE } from '../utils/void.js';
@@ -17,7 +18,7 @@ router.use(requireAuth);
 router.use(requireTenant);
 
 async function lowStock(req) {
-  const items = await Item.find(withTenantFilter(req, { reorderLevel: { $ne: null } }))
+  const items = await Item.find(withTenantFilter(req, { reorderLevel: { $ne: null }, ...NOT_DELETED }))
     .select('name reorderLevel')
     .lean();
   if (items.length === 0) return [];

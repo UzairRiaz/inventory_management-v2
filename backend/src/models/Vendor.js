@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { deletedFields } from '../utils/deleted.js';
 
 const vendorSchema = new mongoose.Schema(
   {
@@ -13,6 +14,7 @@ const vendorSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true },
     address: { type: String, trim: true },
     isActive: { type: Boolean, default: true },
+    ...deletedFields,
   },
   { timestamps: true },
 );

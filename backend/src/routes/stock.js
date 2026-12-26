@@ -8,6 +8,7 @@ import { StockRequest } from '../models/StockRequest.js';
 import { Warehouse } from '../models/Warehouse.js';
 import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted } from '../utils/deleted.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { changeStock } from '../utils/stock.js';
@@ -34,6 +35,7 @@ async function readAdjustment(req) {
     Item.findOne({ _id: itemId, organization }),
   ]);
   if (!warehouse || !item) throw notFound('Warehouse or item not found');
+  [warehouse, item].forEach(assertNotDeleted);
 
   return { organization, warehouse, item, type, quantity };
 }
@@ -43,11 +45,12 @@ router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next
     const query = withTenantFilter(req, req.query.warehouseId ? { warehouse: req.query.warehouseId } : {});
 
     const stock = await Stock.find(query)
-      .populate('warehouse', 'name location')
-      .populate('item', 'name sku tags manufacturingPrice sellingPrice')
+      .populate('warehouse', 'name location deletedAt')
+      .populate('item', 'name sku tags manufacturingPrice sellingPrice deletedAt')
       .sort({ updatedAt: -1 });
 
-    res.json(stock);
+    // Deleted things have no stock. If one ever does, it must stay visible.
+    res.json(stock.filter((row) => row.quantity > 0 || !(row.item?.deletedAt || row.warehouse?.deletedAt)));
   } catch (error) {
     next(error);
   }

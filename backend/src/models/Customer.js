@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { deletedFields } from '../utils/deleted.js';
 
 const customerSchema = new mongoose.Schema(
   {
@@ -16,6 +17,7 @@ const customerSchema = new mongoose.Schema(
     // Money received above what was owed. The next credit sale uses it.
     advance: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
+    ...deletedFields,
   },
   { timestamps: true }
 );

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { deletedFields } from '../utils/deleted.js';
 
 const itemSchema = new mongoose.Schema(
   {
@@ -20,6 +21,7 @@ const itemSchema = new mongoose.Schema(
     sellingPrice: { type: Number, required: true, min: 0 },
     // Warn when total stock is at or below this. Empty means no warning.
     reorderLevel: { type: Number, min: 0 },
+    ...deletedFields,
   },
   { timestamps: true }
 );
