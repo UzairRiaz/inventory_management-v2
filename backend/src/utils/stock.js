@@ -1,28 +1,43 @@
 import { Stock } from '../models/Stock.js';
+import { StockMovement } from '../models/StockMovement.js';
 import { badRequest } from './errors.js';
 
 /**
- * The only way stock changes. Adds `delta` (negative to remove) and refuses to
- * go below zero, even when two people sell the last unit at the same time.
+ * The only way stock changes. Adds `delta` (negative to remove), refuses to go below
+ * zero even when two people sell the last unit at once, and records the movement.
+ *
+ * `movement` says why: { reason, reference, note, by }. Always call inside a transaction.
  */
-export async function changeStock({ organization, warehouse, item, itemName, delta, session, shortageMessage }) {
+export async function changeStock({
+  organization,
+  warehouse,
+  item,
+  itemName,
+  delta,
+  session,
+  movement,
+  shortageMessage,
+}) {
   if (!delta) return null;
   const key = { organization, warehouse, item };
 
-  if (delta > 0) {
-    return Stock.findOneAndUpdate(key, { $inc: { quantity: delta } }, { new: true, upsert: true, session });
+  const stock =
+    delta > 0
+      ? await Stock.findOneAndUpdate(key, { $inc: { quantity: delta } }, { new: true, upsert: true, session })
+      : await Stock.findOneAndUpdate(
+          { ...key, quantity: { $gte: -delta } },
+          { $inc: { quantity: delta } },
+          { new: true, session }
+        );
+
+  if (!stock) {
+    const current = await Stock.findOne(key).session(session);
+    const available = current?.quantity || 0;
+    throw badRequest(
+      shortageMessage?.(available) || `Not enough stock for ${itemName || 'this item'}. Available: ${available}`
+    );
   }
 
-  const updated = await Stock.findOneAndUpdate(
-    { ...key, quantity: { $gte: -delta } },
-    { $inc: { quantity: delta } },
-    { new: true, session }
-  );
-  if (updated) return updated;
-
-  const current = await Stock.findOne(key).session(session ?? null);
-  const available = current?.quantity || 0;
-  throw badRequest(
-    shortageMessage?.(available) || `Not enough stock for ${itemName || 'this item'}. Available: ${available}`
-  );
+  await StockMovement.create([{ ...key, delta, balance: stock.quantity, ...movement }], { session });
+  return stock;
 }

@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
+import { voidFields } from '../utils/void.js';
 
 const ledgerEntrySchema = new mongoose.Schema(
   {
@@ -12,7 +13,10 @@ const ledgerEntrySchema = new mongoose.Schema(
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
-      required: true,
+      // Entries added later from old records have no author.
+      required() {
+        return this.source !== 'backfill';
+      },
       index: true,
     },
     entryDate: { type: Date, required: true, default: Date.now },
@@ -23,7 +27,13 @@ const ledgerEntrySchema = new mongoose.Schema(
     amount: { type: Number, required: true },
     type: { type: String, enum: ['credit', 'debit'], required: true },
     linkedSale: { type: mongoose.Schema.Types.ObjectId, ref: 'Sale' },
+    linkedPurchase: { type: mongoose.Schema.Types.ObjectId, ref: 'Purchase' },
+    linkedReceipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
+    // Entries saved before this field existed have no source.
+    source: { type: String, enum: ['manual', 'auto', 'backfill'] },
+    category: { type: String, trim: true, maxlength: 60 },
     clientRequestId: clientRequestIdField,
+    ...voidFields,
   },
   { timestamps: true }
 );

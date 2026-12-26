@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { User } from '../models/User.js';
+import { hideCosts } from '../utils/costs.js';
 
 function getTokenFromHeader(req) {
   const authHeader = req.header('authorization') || '';
@@ -39,6 +40,7 @@ export async function requireAuth(req, res, next) {
     }
 
     req.auth = { ...claims, role: user.role, name: user.name };
+    if (user.role === 'staff') hideCosts(res);
     return next();
   } catch (error) {
     return next(error);

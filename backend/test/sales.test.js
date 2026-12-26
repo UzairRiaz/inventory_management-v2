@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import mongoose from 'mongoose';
 import { createShop, useApi } from './helpers.js';
 
 const api = useApi();
@@ -142,16 +143,49 @@ test('a cash payment cannot be deleted into an invisible debt', async () => {
   assert.match(body.message, /change it to Credit/);
 });
 
-test('deleting a sale returns stock and keeps a copy in the activity log', async () => {
+test('voiding a sale returns stock, leaves every total, and keeps the record', async () => {
   const shop = await createShop(api);
   const { body: sale } = await shop.sell();
-  assert.equal((await shop.admin.delete(`/sales/${sale._id}`)).status, 200);
+  assert.equal((await shop.staff.post(`/sales/${sale._id}/void`)).status, 403);
+  assert.equal((await shop.manager.post(`/sales/${sale._id}/void`, { reason: 'Wrong item' })).status, 200);
 
   assert.equal(await shop.stockOf(), 50);
   assert.equal((await shop.ledger()).length, 0);
-  const log = (await shop.admin.get('/activity')).body.find((entry) => entry.actionType === 'SALE_DELETE');
-  assert.equal(log.details.deletedSale.sellingTotal, 500);
-  assert.equal(log.details.deletedSale._id, sale._id);
+  assert.equal((await shop.admin.get('/sales')).body.length, 0);
+  assert.equal((await shop.admin.get('/sales/profit/summary')).body.totalSales, 0);
+
+  const [kept] = (await shop.admin.get('/sales?filter=void')).body;
+  assert.deepEqual([kept._id, kept.sellingTotal, kept.voidedBy, kept.voidReason], [sale._id, 500, 'Manager', 'Wrong item']);
+  assert.equal((await shop.admin.get('/ledger?filter=void')).body.length, 1);
+
+  const again = await shop.admin.delete(`/sales/${sale._id}`);
+  assert.equal(again.status, 400);
+  assert.equal(await shop.stockOf(), 50);
+  assert.equal((await shop.admin.put(`/sales/${sale._id}`, { paymentType: 'credit' })).status, 400);
+});
+
+test('sales load in pages and can be searched and filtered', async () => {
+  const shop = await createShop(api);
+  for (const day of ['01', '02', '03']) await shop.sell({ soldAt: `2026-05-${day}T08:00:00Z` });
+  await shop.sell({ customerId: undefined, customerName: 'Guest (new)', soldAt: '2026-05-04T08:00:00Z' });
+
+  const first = (await shop.admin.get('/sales?limit=3')).body;
+  const second = (await shop.admin.get('/sales?limit=3&page=2')).body;
+  assert.deepEqual([first.items.length, first.hasMore, second.items.length, second.hasMore], [3, true, 1, false]);
+  assert.equal((await shop.admin.get('/sales?limit=10&q=guest%20(')).body.items.length, 1);
+  assert.equal((await shop.admin.get('/sales?limit=10&filter=unpaid')).body.items.length, 0);
+  assert.equal((await shop.admin.get('/sales?limit=0')).status, 400);
+});
+
+test('selling on credit needs a saved customer, which staff can add', async () => {
+  const shop = await createShop(api);
+  const refused = await shop.sell({ paymentType: 'credit', customerId: undefined, customerName: 'Ali' }, shop.staff);
+  assert.equal(refused.status, 400);
+  assert.equal(await shop.stockOf(), 50);
+
+  assert.equal((await shop.staff.post('/customers', { name: 'Ali', openingBalance: 100 })).status, 403);
+  const { body: ali } = await shop.staff.post('/customers', { name: 'Ali' });
+  assert.equal((await shop.sell({ paymentType: 'credit', customerId: ali._id }, shop.staff)).status, 201);
 });
 
 test('a renamed customer has one balance, with the opening balance counted once', async () => {
@@ -159,12 +193,19 @@ test('a renamed customer has one balance, with the opening balance counted once'
   await shop.sell({ paymentType: 'credit' });
   await shop.admin.put(`/customers/${shop.customer._id}`, { name: 'Hassan & Sons' });
   await shop.sell({ paymentType: 'credit' });
-  await shop.sell({ paymentType: 'credit', customerId: undefined, customerName: 'Walk-in Ali' });
+  // Older versions allowed credit sales to a typed-in name.
+  const { body: old } = await shop.sell({ paymentType: 'credit' });
+  await mongoose.models.Sale.updateOne({ _id: old._id }, { $unset: { customer: 1 }, $set: { customerName: 'Walk-in Ali' } });
 
   const { body } = await shop.admin.get('/sales/credits/outstanding-by-customer');
   assert.deepEqual(
     body.map((row) => [row.customerName, row.totalOutstanding, row.totalSales]),
     [['Hassan & Sons', 1500, 2], ['Walk-in Ali', 500, 1]]
+  );
+  const balances = (await shop.admin.get('/customers/balances')).body;
+  assert.deepEqual(
+    balances.map((row) => [row.name, row.total, Boolean(row.customerId)]),
+    [['Hassan & Sons', 1500, true], ['Walk-in Ali', 500, false]]
   );
 });
 

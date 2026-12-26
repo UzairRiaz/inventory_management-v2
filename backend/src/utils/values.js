@@ -35,3 +35,10 @@ export function dateRange({ from, to } = {}) {
   if (to) range.$lte = dateOr(DATE_ONLY.test(to) ? `${to}T23:59:59.999${offset}` : to);
   return Object.keys(range).length > 0 ? range : null;
 }
+
+/** Today's date (YYYY-MM-DD) in the business time zone. */
+export function businessToday(now = new Date()) {
+  const [, sign, hours, minutes] = /^([+-])(\d{2}):(\d{2})$/.exec(process.env.BUSINESS_UTC_OFFSET || '+05:00');
+  const offset = (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1);
+  return new Date(now.getTime() + offset * 60000).toISOString().slice(0, 10);
+}

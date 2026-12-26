@@ -90,17 +90,17 @@ async function seed() {
   }
 
   const items = {};
-  for (const [name, manufacturingPrice, sellingPrice, tags] of [
-    ['Bath Towel Large', 620, 850, 'towels'],
+  for (const [name, manufacturingPrice, sellingPrice, tags, reorderLevel] of [
+    ['Bath Towel Large', 620, 850, 'towels', 40],
     ['Bath Towel Small', 310, 450, 'towels'],
     ['Bed Sheet King Size', 1850, 2600, 'bedding'],
     ['Bed Sheet Single', 1100, 1550, 'bedding'],
-    ['Cushion Cover Set of 5 Embroidered', 900, 1400, 'decor'],
+    ['Cushion Cover Set of 5 Embroidered', 900, 1400, 'decor', 10],
     ['Kitchen Cloth Pack', 180, 280, 'kitchen'],
     ['Pillow Cover Pair', 260, 420, 'bedding'],
-    ['Table Runner', 380, 600, 'decor'],
+    ['Table Runner', 380, 600, 'decor', 5],
   ]) {
-    items[name] = await call('POST', '/items', token, { name, manufacturingPrice, sellingPrice, tags });
+    items[name] = await call('POST', '/items', token, { name, manufacturingPrice, sellingPrice, tags, reorderLevel });
   }
 
   const buy = (itemName, quantity, unitPrice, days, extra = {}) =>
@@ -172,10 +172,15 @@ async function seed() {
 
   await call('POST', `/sales/${first._id}/payments`, token, { amount: 12000, note: 'Cash', paidAt: daysAgo(25) });
   await call('POST', `/customers/${customers['Bismillah Store']._id}/payments`, token, { amount: 10000, note: 'Old balance', paidAt: daysAgo(15) });
-  await call('POST', `/customers/${customers['Karim & Sons Wholesale Cloth Merchants']._id}/payments`, token, { amount: 28500, paidAt: daysAgo(3) });
+  await call('POST', '/receipts', token, {
+    customerId: customers['Karim & Sons Wholesale Cloth Merchants']._id,
+    amount: 135000,
+    note: 'Bank transfer',
+    paidAt: daysAgo(3),
+  });
 
-  await call('POST', '/ledger', token, { type: 'debit', amount: 35000, description: 'Shop rent', entryDate: daysAgo(20) });
-  await call('POST', '/ledger', token, { type: 'debit', amount: 4200, description: 'Electricity bill', entryDate: daysAgo(10) });
+  await call('POST', '/ledger', token, { type: 'debit', amount: 35000, category: 'Rent', description: 'Shop rent', entryDate: daysAgo(20) });
+  await call('POST', '/ledger', token, { type: 'debit', amount: 4200, category: 'Electricity', description: 'Electricity bill', entryDate: daysAgo(10) });
 
   console.log('Demo data created.');
 }

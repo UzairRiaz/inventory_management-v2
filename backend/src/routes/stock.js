@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Stock } from '../models/Stock.js';
+import { StockMovement } from '../models/StockMovement.js';
 import { StockRequest } from '../models/StockRequest.js';
 import { Warehouse } from '../models/Warehouse.js';
 import { Item } from '../models/Item.js';
@@ -10,8 +11,10 @@ import { logActivity } from '../utils/activity.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { changeStock } from '../utils/stock.js';
+import { sendList } from '../utils/paging.js';
 import { withTransaction } from '../utils/transaction.js';
 import { nonNegativeNumber, positiveNumber } from '../utils/values.js';
+import { actorName } from '../utils/void.js';
 
 const router = Router();
 
@@ -70,6 +73,7 @@ router.post('/adjust', requireRoles('admin', 'manager'), async (req, res, next) 
         itemName: item.name,
         delta: type === 'IN' ? quantity : -quantity,
         session,
+        movement: { reason: 'adjustment', note: req.body.reason, by: actorName(req) },
       });
     });
 
@@ -84,6 +88,24 @@ router.post('/adjust', requireRoles('admin', 'manager'), async (req, res, next) 
     });
 
     res.json(stock);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// GET /api/stock/movements?itemId&warehouseId&limit&page — history of every change
+router.get('/movements', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+  try {
+    const { itemId, warehouseId } = req.query;
+    const filter = withTenantFilter(req, {
+      ...(itemId && { item: itemId }),
+      ...(warehouseId && { warehouse: warehouseId }),
+    });
+    const query = StockMovement.find(filter)
+      .populate('warehouse', 'name')
+      .populate('item', 'name')
+      .sort({ createdAt: -1, _id: -1 });
+    await sendList({ query: { limit: 50, ...req.query } }, res, query);
   } catch (error) {
     next(error);
   }
@@ -153,6 +175,12 @@ router.post('/requests/:id/:decision(approve|reject)', requireRoles('admin', 'ma
           itemName: request.item.name,
           delta: request.type === 'IN' ? request.quantity : -request.quantity,
           session,
+          movement: {
+            reason: 'request',
+            reference: request._id,
+            note: [request.requestedByName, request.reason].filter(Boolean).join(': '),
+            by: actorName(req),
+          },
         });
       }
 
@@ -174,21 +202,30 @@ router.post('/requests/:id/:decision(approve|reject)', requireRoles('admin', 'ma
   }
 });
 
+// Kept for earlier versions of the web app: sets the quantity to zero, with a history line.
 router.delete('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
-    const stock = await Stock.findOneAndDelete(withTenantFilter(req, { _id: req.params.id }));
-
-    if (!stock) {
-      return res.status(404).json({ message: 'Stock entry not found' });
-    }
-
-    await logActivity(req, 'STOCK_DELETE', 'Stock', stock._id, {
-      warehouseId: String(stock.warehouse),
-      itemId: String(stock.item),
-      quantity: stock.quantity,
+    const { stock, removed } = await withTransaction(async (session) => {
+      const stock = await Stock.findOne(withTenantFilter(req, { _id: req.params.id })).session(session);
+      if (!stock) throw notFound('Stock entry not found');
+      const removed = stock.quantity;
+      await changeStock({
+        organization: stock.organization,
+        warehouse: stock.warehouse,
+        item: stock.item,
+        delta: -removed,
+        session,
+        movement: { reason: 'adjustment', note: 'Set to zero', by: actorName(req) },
+      });
+      return { stock, removed };
     });
 
-    res.json({ message: 'Stock entry deleted' });
+    await logActivity(req, 'STOCK_CLEAR', 'Stock', stock._id, {
+      warehouseId: String(stock.warehouse),
+      itemId: String(stock.item),
+      quantity: removed,
+    });
+    res.json({ message: 'Stock set to zero' });
   } catch (error) {
     next(error);
   }

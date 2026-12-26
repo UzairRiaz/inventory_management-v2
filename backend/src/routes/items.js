@@ -4,8 +4,13 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
+import { nonNegativeNumber } from '../utils/values.js';
 
 const router = Router();
+
+/** An empty reorder level turns the low-stock warning off. */
+const readReorderLevel = (value) =>
+  value === undefined || value === null || value === '' ? undefined : nonNegativeNumber(value, 'Low stock level');
 
 router.use(requireAuth);
 router.use(requireTenant);
@@ -40,6 +45,7 @@ router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
       itemType: req.body.itemType === 'raw_material' ? 'raw_material' : 'finished_good',
       manufacturingPrice: Number(req.body.manufacturingPrice || 0),
       sellingPrice: Number(req.body.sellingPrice || 0),
+      reorderLevel: readReorderLevel(req.body.reorderLevel),
     });
 
     await logActivity(req, 'ITEM_CREATE', 'Item', item._id, {
@@ -55,6 +61,7 @@ router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
 
 router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
+    const reorderLevel = readReorderLevel(req.body.reorderLevel);
     const item = await Item.findOneAndUpdate(
       withTenantFilter(req, { _id: req.params.id }),
       {
@@ -74,7 +81,9 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
           ...(req.body.itemType !== undefined && {
             itemType: req.body.itemType === 'raw_material' ? 'raw_material' : 'finished_good',
           }),
+          ...(reorderLevel !== undefined && { reorderLevel }),
         },
+        ...(req.body.reorderLevel !== undefined && reorderLevel === undefined && { $unset: { reorderLevel: 1 } }),
       },
       { new: true, runValidators: true },
     );

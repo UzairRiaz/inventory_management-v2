@@ -9,15 +9,17 @@ import { Customer } from '../models/Customer.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { logActivity } from '../utils/activity.js';
 import { badRequest, notFound } from '../utils/errors.js';
+import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
+import { containsText, sendList } from '../utils/paging.js';
 import { changeStock } from '../utils/stock.js';
 import { withTransaction } from '../utils/transaction.js';
 import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
+import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
 
 const FULL_PAYMENT_NOTE = 'Full payment at sale';
-const recorder = (req) => req.auth.name || req.auth.email;
 
 function readPaymentType(value) {
   if (!['cash', 'credit'].includes(value)) throw badRequest('Payment type must be cash or credit');
@@ -81,40 +83,22 @@ async function buildSaleLines({ organization, items, previousLines = [], session
   return { lines, names, manufacturingTotal, sellingTotal, profit: money(sellingTotal - manufacturingTotal) };
 }
 
-async function addLedgerCredit({ req, sale, amount, date, description, session }) {
-  const [entry] = await LedgerEntry.create(
-    [
-      {
-        organization: sale.organization,
-        createdBy: new mongoose.Types.ObjectId(req.auth.sub),
-        entryDate: date,
-        description,
-        amount,
-        type: 'credit',
-        linkedSale: sale._id,
-      },
-    ],
-    { session }
-  );
-  return entry._id;
-}
-
 const totalPaid = (sale) => money(sale.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
 
-async function removePayment(sale, payment, session) {
-  if (payment.ledgerEntry) {
-    await LedgerEntry.deleteOne({ _id: payment.ledgerEntry, organization: sale.organization }).session(session);
-  }
+/** Moves a payment out of the sale's payments and voids its cash book entry. */
+async function voidPayment({ req, sale, payment, session }) {
+  sale.voidedPayments.push({ ...payment.toObject(), ...voidDetails(req) });
   payment.deleteOne();
+  await voidCashEntries({ req, session, ids: [payment.ledgerEntry] });
 }
 
 /** Brings payments, balance and ledger back in line after a sale was edited. */
 async function settleEditedSale({ req, sale, previousType, previousSoldAt, session }) {
-  const atSale = sale.payments.find((payment) => payment.note === FULL_PAYMENT_NOTE);
+  const atSale = sale.payments.find((payment) => payment.note === FULL_PAYMENT_NOTE && !payment.receipt);
 
   if (sale.paymentType === 'credit') {
     // Switching to credit means the money was not received after all.
-    if (previousType === 'cash' && atSale) await removePayment(sale, atSale, session);
+    if (previousType === 'cash' && atSale) await voidPayment({ req, sale, payment: atSale, session });
 
     const paid = totalPaid(sale);
     if (paid > sale.sellingTotal) {
@@ -144,8 +128,17 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
   } else if (difference > 0) {
     // A credit sale changed to cash: whatever was still owed has now been paid.
     const paidAt = new Date();
-    const ledgerEntry = await addLedgerCredit({ req, sale, amount: difference, date: paidAt, description, session });
-    sale.payments.push({ amount: difference, paidAt, note: FULL_PAYMENT_NOTE, receivedBy: recorder(req), ledgerEntry });
+    const ledgerEntry = await addCashEntry({
+      req,
+      session,
+      type: 'credit',
+      category: 'sale',
+      amount: difference,
+      entryDate: paidAt,
+      description,
+      linkedSale: sale._id,
+    });
+    sale.payments.push({ amount: difference, paidAt, note: FULL_PAYMENT_NOTE, receivedBy: actorName(req), ledgerEntry });
   } else if (difference < 0) {
     throw badRequest('The sale total cannot be lower than the payments already received');
   }
@@ -157,17 +150,31 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
 router.use(requireAuth);
 router.use(requireTenant);
 
+const withNames = (query) =>
+  query
+    .populate('warehouse', 'name')
+    .populate('customer', 'name email phone')
+    .populate('items.item', 'name sku');
+
+const LIST_FILTERS = {
+  cash: { paymentType: 'cash' },
+  credit: { paymentType: 'credit' },
+  unpaid: { paymentType: 'credit', remainingAmount: { $gt: 0 } },
+};
+
+// GET /api/sales?from&to&q&filter=cash|credit|unpaid|void&limit&page
 router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
     const soldAt = dateRange(req.query);
+    const customerName = containsText(req.query.q);
+    const filter = withTenantFilter(req, {
+      ...(req.query.filter === 'void' ? { status: 'void' } : ACTIVE),
+      ...LIST_FILTERS[req.query.filter],
+      ...(soldAt && { soldAt }),
+      ...(customerName && { customerName }),
+    });
 
-    const sales = await Sale.find(withTenantFilter(req, soldAt ? { soldAt } : {}))
-      .populate('warehouse', 'name')
-      .populate('customer', 'name email phone')
-      .populate('items.item', 'name sku')
-      .sort({ soldAt: -1 });
-
-    res.json(sales);
+    await sendList(req, res, withNames(Sale.find(filter)).sort({ soldAt: -1, _id: -1 }));
   } catch (error) {
     next(error);
   }
@@ -186,16 +193,15 @@ async function createSale(req, session) {
     customer = await Customer.findOne({ _id: customerId, organization }).session(session);
     if (!customer) throw notFound('Customer not found');
   }
+  if (paymentType === 'credit' && !customer) {
+    throw badRequest('Choose or add a saved customer to sell on credit');
+  }
 
   const { lines, names, manufacturingTotal, sellingTotal, profit } = await buildSaleLines({
     organization,
     items,
     session,
   });
-
-  for (const [item, quantity] of quantityByItem(lines)) {
-    await changeStock({ organization, warehouse: warehouse._id, item, itemName: names.get(item), delta: -quantity, session });
-  }
 
   const paid = paymentType === 'cash' ? sellingTotal : money(nonNegativeNumber(amountPaid ?? 0, 'Amount paid'));
   if (paid > sellingTotal) throw badRequest('Amount paid cannot be more than the sale total');
@@ -218,23 +224,37 @@ async function createSale(req, session) {
     clientRequestId: readClientRequestId(req),
   });
 
+  for (const [item, quantity] of quantityByItem(lines)) {
+    await changeStock({
+      organization,
+      warehouse: warehouse._id,
+      item,
+      itemName: names.get(item),
+      delta: -quantity,
+      session,
+      movement: { reason: 'sale', reference: sale._id, note: sale.customerName, by: actorName(req) },
+    });
+  }
+
   if (paid > 0) {
-    const ledgerEntry =
-      paymentType === 'cash'
-        ? await addLedgerCredit({
-            req,
-            sale,
-            amount: paid,
-            date,
-            description: `Cash sale received from ${sale.customerName}`,
-            session,
-          })
-        : undefined;
+    const ledgerEntry = await addCashEntry({
+      req,
+      session,
+      type: 'credit',
+      category: 'sale',
+      amount: paid,
+      entryDate: date,
+      description:
+        paymentType === 'cash'
+          ? `Cash sale received from ${sale.customerName}`
+          : `Part payment at sale from ${sale.customerName}`,
+      linkedSale: sale._id,
+    });
     sale.payments.push({
       amount: paid,
       paidAt: date,
       note: paymentType === 'cash' ? FULL_PAYMENT_NOTE : 'Initial partial payment',
-      receivedBy: recorder(req),
+      receivedBy: actorName(req),
       ledgerEntry,
     });
   }
@@ -272,9 +292,9 @@ router.post('/', requireRoles('admin', 'manager', 'staff'), async (req, res, nex
   }
 });
 
-router.get('/profit/summary', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+router.get('/profit/summary', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
-    const match = withTenantFilter(req);
+    const match = withTenantFilter(req, { ...ACTIVE });
 
     const soldAt = dateRange(req.query);
     if (soldAt) match.soldAt = soldAt;
@@ -311,6 +331,7 @@ router.get('/credits/outstanding', requireRoles('admin', 'manager', 'staff'), as
       withTenantFilter(req, {
         paymentType: 'credit',
         remainingAmount: { $gt: 0 },
+        ...ACTIVE,
       })
     )
       .populate('warehouse', 'name')
@@ -329,6 +350,7 @@ router.get('/credits/outstanding-by-customer', requireRoles('admin', 'manager', 
     const match = withTenantFilter(req, {
       paymentType: 'credit',
       remainingAmount: { $gt: 0 },
+      ...ACTIVE,
     });
 
     const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
@@ -424,6 +446,7 @@ router.get('/payments', requireRoles('admin', 'manager', 'staff'), async (req, r
     const sales = await Sale.find(
       withTenantFilter(req, {
         'payments.0': { $exists: true },
+        ...ACTIVE,
       })
     ).sort({ soldAt: -1 });
 
@@ -438,6 +461,7 @@ router.get('/payments', requireRoles('admin', 'manager', 'staff'), async (req, r
         paymentDate: payment.paidAt,
         receivedBy: payment.receivedBy,
         note: payment.note,
+        receipt: payment.receipt,
         remainingAmount: sale.remainingAmount,
       }))
     );
@@ -456,7 +480,7 @@ router.get('/by-customer', requireRoles('admin', 'manager', 'staff'), async (req
       return res.status(400).json({ message: 'customerId or customerName is required' });
     }
 
-    const filter = withTenantFilter(req, {});
+    const filter = withTenantFilter(req, { ...ACTIVE });
 
     if (customerId) {
       filter.customer = customerId;
@@ -476,6 +500,24 @@ router.get('/by-customer', requireRoles('admin', 'manager', 'staff'), async (req
   }
 });
 
+router.get('/:id', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+  try {
+    const sale = await withNames(Sale.findOne(withTenantFilter(req, { _id: req.params.id })));
+    if (!sale) throw notFound('Sale not found');
+    res.json(sale);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Loads a sale that can still be changed. */
+async function findOpenSale(req, id, session) {
+  const sale = await Sale.findOne(withTenantFilter(req, { _id: id })).session(session);
+  if (!sale) throw notFound('Sale not found');
+  if (sale.status === 'void') throw badRequest('This sale has been voided');
+  return sale;
+}
+
 router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
     const amount = money(positiveNumber(req.body.amount, 'Payment amount'));
@@ -483,8 +525,7 @@ router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (r
     const clientRequestId = readClientRequestId(req);
 
     const { sale, created } = await withTransaction(async (session) => {
-      const sale = await Sale.findOne(withTenantFilter(req, { _id: req.params.id })).session(session);
-      if (!sale) throw notFound('Sale not found');
+      const sale = await findOpenSale(req, req.params.id, session);
       if (clientRequestId && sale.payments.some((payment) => payment.clientRequestId === clientRequestId)) {
         return { sale, created: false };
       }
@@ -493,15 +534,17 @@ router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (r
         throw badRequest(`Payment is more than the remaining amount of ${money(sale.remainingAmount)}`);
       }
 
-      const ledgerEntry = await addLedgerCredit({
+      const ledgerEntry = await addCashEntry({
         req,
-        sale,
-        amount,
-        date: paidAt,
-        description: `Payment received from ${sale.customerName}`,
         session,
+        type: 'credit',
+        category: 'customer payment',
+        amount,
+        entryDate: paidAt,
+        description: `Payment received from ${sale.customerName}`,
+        linkedSale: sale._id,
       });
-      sale.payments.push({ amount, paidAt, note: req.body.note, receivedBy: recorder(req), ledgerEntry, clientRequestId });
+      sale.payments.push({ amount, paidAt, note: req.body.note, receivedBy: actorName(req), ledgerEntry, clientRequestId });
       sale.amountPaid = money(sale.amountPaid + amount);
       sale.remainingAmount = money(sale.remainingAmount - amount);
       await sale.save({ session });
@@ -522,13 +565,12 @@ router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (r
 });
 
 async function updateSale(req, session) {
-  const sale = await Sale.findOne(withTenantFilter(req, { _id: req.params.id })).session(session);
-  if (!sale) throw notFound('Sale not found');
-
+  const sale = await findOpenSale(req, req.params.id, session);
   const { organization } = sale;
   const { customerId, customerName, paymentType, soldAt, items } = req.body;
   const previousType = sale.paymentType;
   const previousSoldAt = sale.soldAt;
+  const previousCustomer = String(sale.customer || '');
 
   sale.soldAt = dateOr(soldAt, sale.soldAt);
   if (paymentType !== undefined) sale.paymentType = readPaymentType(paymentType);
@@ -541,6 +583,12 @@ async function updateSale(req, session) {
   } else if (customerName !== undefined) {
     sale.customer = undefined;
     sale.customerName = customerName;
+  }
+  if (String(sale.customer || '') !== previousCustomer && sale.payments.some((payment) => payment.receipt)) {
+    throw badRequest('A customer payment covers this sale. Void that payment before changing the customer.');
+  }
+  if (sale.paymentType === 'credit' && previousType === 'cash' && !sale.customer) {
+    throw badRequest('Choose or add a saved customer to sell on credit');
   }
 
   if (items !== undefined) {
@@ -556,7 +604,15 @@ async function updateSale(req, session) {
     const after = quantityByItem(lines);
     for (const item of new Set([...before.keys(), ...after.keys()])) {
       const delta = (before.get(item) || 0) - (after.get(item) || 0);
-      await changeStock({ organization, warehouse: sale.warehouse, item, itemName: names.get(item), delta, session });
+      await changeStock({
+        organization,
+        warehouse: sale.warehouse,
+        item,
+        itemName: names.get(item),
+        delta,
+        session,
+        movement: { reason: 'sale_edit', reference: sale._id, note: sale.customerName, by: actorName(req) },
+      });
     }
 
     sale.items = lines;
@@ -577,70 +633,85 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
       paymentType: sale.paymentType,
     });
 
-    const updated = await Sale.findById(sale._id)
-      .populate('warehouse', 'name')
-      .populate('customer', 'name email phone')
-      .populate('items.item', 'name sku');
-
-    res.json(updated);
+    res.json(await withNames(Sale.findById(sale._id)));
   } catch (error) {
     next(error);
   }
 });
 
-router.delete('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
-  try {
-    const sale = await withTransaction(async (session) => {
-      const sale = await Sale.findOne(withTenantFilter(req, { _id: req.params.id })).session(session);
-      if (!sale) throw notFound('Sale not found');
+async function voidSale(req, session) {
+  const sale = await findOpenSale(req, req.params.id, session);
 
-      for (const [item, quantity] of quantityByItem(sale.items)) {
-        await changeStock({ organization: sale.organization, warehouse: sale.warehouse, item, delta: quantity, session });
-      }
+  if (sale.payments.some((payment) => payment.receipt)) {
+    throw badRequest('A customer payment covers this sale. Void that payment first, then void the sale.');
+  }
 
-      const ledgerEntries = sale.payments.map((payment) => payment.ledgerEntry).filter(Boolean);
-      await LedgerEntry.deleteMany({ _id: { $in: ledgerEntries }, organization: sale.organization }).session(session);
-      await Sale.deleteOne({ _id: sale._id }).session(session);
-      return sale;
+  for (const [item, quantity] of quantityByItem(sale.items)) {
+    await changeStock({
+      organization: sale.organization,
+      warehouse: sale.warehouse,
+      item,
+      delta: quantity,
+      session,
+      movement: { reason: 'sale_void', reference: sale._id, note: sale.customerName, by: actorName(req) },
     });
+  }
+  await voidCashEntries({ req, session, ids: sale.payments.map((payment) => payment.ledgerEntry) });
 
-    await logActivity(req, 'SALE_DELETE', 'Sale', sale._id, { deletedSale: sale.toObject({ flattenObjectIds: true }) });
+  sale.set({ status: 'void', ...voidDetails(req) });
+  return sale.save({ session });
+}
 
-    res.json({ message: 'Sale deleted' });
+const handleVoidSale = async (req, res, next) => {
+  try {
+    const sale = await withTransaction((session) => voidSale(req, session));
+    await logActivity(req, 'SALE_VOID', 'Sale', sale._id, {
+      customerName: sale.customerName,
+      sellingTotal: sale.sellingTotal,
+      paymentType: sale.paymentType,
+    });
+    res.json({ message: 'Sale voided', sale });
   } catch (error) {
     next(error);
   }
-});
+};
 
-router.delete('/:saleId/payments/:paymentId', requireRoles('admin', 'manager'), async (req, res, next) => {
+// DELETE is kept for earlier versions of the web app. Both void the sale.
+router.post('/:id/void', requireRoles('admin', 'manager'), handleVoidSale);
+router.delete('/:id', requireRoles('admin', 'manager'), handleVoidSale);
+
+const handleVoidPayment = async (req, res, next) => {
   try {
     const { sale, amount } = await withTransaction(async (session) => {
-      const sale = await Sale.findOne(withTenantFilter(req, { _id: req.params.saleId })).session(session);
-      if (!sale) throw notFound('Sale not found');
-
+      const sale = await findOpenSale(req, req.params.saleId, session);
       const payment = sale.payments.id(req.params.paymentId);
       if (!payment) throw notFound('Payment not found');
+      if (payment.receipt) {
+        throw badRequest('This is part of a larger customer payment. Void the whole payment instead.');
+      }
       if (sale.paymentType === 'cash') {
         throw badRequest('This was a cash sale. If the money was not received, edit the sale and change it to Credit.');
       }
 
       const amount = Number(payment.amount || 0);
-      await removePayment(sale, payment, session);
+      await voidPayment({ req, sale, payment, session });
       sale.amountPaid = totalPaid(sale);
       sale.remainingAmount = money(sale.sellingTotal - sale.amountPaid);
       await sale.save({ session });
       return { sale, amount };
     });
 
-    await logActivity(req, 'SALE_PAYMENT_DELETE', 'Sale', sale._id, {
+    await logActivity(req, 'SALE_PAYMENT_VOID', 'Sale', sale._id, {
       amount,
       remainingAmount: sale.remainingAmount,
     });
-
-    res.json({ message: 'Payment deleted', sale });
+    res.json({ message: 'Payment voided', sale });
   } catch (error) {
     next(error);
   }
-});
+};
+
+router.post('/:saleId/payments/:paymentId/void', requireRoles('admin', 'manager'), handleVoidPayment);
+router.delete('/:saleId/payments/:paymentId', requireRoles('admin', 'manager'), handleVoidPayment);
 
 export default router;

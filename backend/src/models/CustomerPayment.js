@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
+import { voidFields } from '../utils/void.js';
 
 const customerPaymentSchema = new mongoose.Schema(
   {
@@ -23,7 +24,9 @@ const customerPaymentSchema = new mongoose.Schema(
     openingBalanceBefore: { type: Number, required: true, min: 0 },
     openingBalanceAfter: { type: Number, required: true, min: 0 },
     ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
+    receipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
     clientRequestId: clientRequestIdField,
+    ...voidFields,
   },
   { timestamps: true }
 );
