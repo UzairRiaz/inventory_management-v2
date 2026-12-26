@@ -1,0 +1,157 @@
+import React, { useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { useKeyboardInset, useScrollMemory } from '../utils/hooks';
+import { OfflineBanner, UpdateBanner } from './Feedback';
+import { Icon } from './Icon';
+import { List, Row } from './List';
+import { Sheet } from './Sheet';
+
+const MAIN = [
+  { to: '/org/home', label: 'Home', icon: 'home' },
+  { to: '/org/sales', label: 'Sales', icon: 'sales' },
+  { to: '/org/stock', label: 'Stock', icon: 'stock' },
+  { to: '/org/customers', label: 'Customers', icon: 'customers' },
+];
+
+/** Everything outside the bottom bar. Staff only see what they can use. */
+export function menuFor(canManage) {
+  const groups = [
+    {
+      title: 'Money',
+      items: [
+        { to: '/org/payments', label: 'Payments received', icon: 'payment' },
+        canManage && { to: '/org/cashbook', label: 'Cash book', icon: 'book' },
+        canManage && { to: '/org/reports', label: 'Reports', icon: 'report' },
+        { to: '/org/notes', label: 'Credit and debit notes', icon: 'note' },
+      ],
+    },
+    {
+      title: 'Buying',
+      items: [
+        canManage && { to: '/org/purchases', label: 'Purchases', icon: 'purchase' },
+        canManage && { to: '/org/suppliers', label: 'Suppliers', icon: 'supplier' },
+      ],
+    },
+    {
+      title: 'Setup',
+      items: [
+        { to: '/org/warehouses', label: 'Warehouses', icon: 'warehouse' },
+        canManage && { to: '/org/users', label: 'Users', icon: 'customers' },
+        canManage && { to: '/org/activity', label: 'Activity', icon: 'history' },
+        { to: '/org/account', label: 'My account', icon: 'user' },
+      ],
+    },
+  ];
+  return groups
+    .map((group) => ({ ...group, items: group.items.filter(Boolean) }))
+    .filter((group) => group.items.length > 0);
+}
+
+function NewSheet({ onClose }) {
+  const navigate = useNavigate();
+  const { canManage } = useAuth();
+  // Replaces the sheet's own history entry, so Back returns to the page underneath.
+  const go = (path) => navigate(path, { replace: true });
+  const actions = [
+    ['/org/sales/new', 'New sale', 'sales'],
+    ['/org/payments/new', 'Receive payment', 'payment'],
+    canManage && ['/org/purchases/new', 'New purchase', 'purchase'],
+    ['/org/stock/adjust', canManage ? 'Adjust stock' : 'Request stock change', 'stock'],
+  ].filter(Boolean);
+
+  return (
+    <Sheet title="New" onClose={onClose}>
+      <List>
+        {actions.map(([path, label, icon]) => (
+          <Row
+            key={path}
+            title={label}
+            leading={<span className="row-icon"><Icon name={icon} /></span>}
+            onClick={() => {
+              go(path);
+              onClose();
+            }}
+          />
+        ))}
+      </List>
+    </Sheet>
+  );
+}
+
+const NavItem = ({ to, label, icon }) => (
+  <NavLink to={to}><Icon name={icon} /><span>{label}</span></NavLink>
+);
+
+export default function Layout() {
+  const { user, canManage } = useAuth();
+  const { pathname } = useLocation();
+  const [creating, setCreating] = useState(false);
+  useScrollMemory();
+  useKeyboardInset();
+
+  // Forms have their own Save bar, and a stray tap here would lose what was typed.
+  const isForm = /\/(new|edit|adjust)$/.test(pathname);
+
+  return (
+    <div className="app">
+      <nav className="side-nav" aria-label="Main menu">
+        <div className="side-name">{user.organizationName || 'Inventory'}</div>
+        <button type="button" className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={18} />New</button>
+        {MAIN.map((item) => <NavItem key={item.to} {...item} />)}
+        {menuFor(canManage).map((group) => (
+          <React.Fragment key={group.title}>
+            <div className="side-title">{group.title}</div>
+            {group.items.map((item) => <NavItem key={item.to} {...item} />)}
+          </React.Fragment>
+        ))}
+      </nav>
+
+      <div className="page-area">
+        <OfflineBanner />
+        <UpdateBanner />
+        <Outlet />
+      </div>
+
+      {isForm ? null : (
+        <nav className="tab-bar" aria-label="Main">
+          {MAIN.slice(0, 2).map((item) => <NavItem key={item.to} {...item} />)}
+          <button type="button" className="tab-new" onClick={() => setCreating(true)} aria-label="New">
+            <span><Icon name="plus" size={26} /></span>
+          </button>
+          {MAIN.slice(2).map((item) => <NavItem key={item.to} {...item} />)}
+        </nav>
+      )}
+      {creating ? <NewSheet onClose={() => setCreating(false)} /> : null}
+    </div>
+  );
+}
+
+/** Goes back, or to `fallback` when the page was opened directly from a link. */
+export function useGoBack(fallback) {
+  const navigate = useNavigate();
+  return () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(fallback, { replace: true }));
+}
+
+/**
+ * One screen: a title bar, the content, and optionally a bar that stays at the bottom.
+ * `back` is where the arrow goes when the page was opened directly from a link.
+ */
+export function Page({ title, back, action, footer, children }) {
+  const goBack = useGoBack(back);
+
+  return (
+    <div className={`page${footer ? ' with-footer' : ''}`}>
+      <header className="page-header">
+        {back ? <button type="button" className="icon-btn" onClick={goBack} aria-label="Back"><Icon name="back" /></button> : null}
+        <h1>{title}</h1>
+        {action}
+        {back ? null : (
+          <NavLink to="/org/menu" className="icon-btn menu-btn" aria-label="Menu"><Icon name="menu" /></NavLink>
+        )}
+      </header>
+      <main className="page-body">{children}</main>
+      {footer ? <footer className="page-footer"><div>{footer}</div></footer> : null}
+    </div>
+  );
+}

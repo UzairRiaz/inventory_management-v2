@@ -1,75 +1,64 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { setSessionEndedHandler } from '../api';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { createApi } from '../api';
 
 const SESSION_KEY = 'inventory.session';
+const AuthContext = createContext(null);
 
-const AuthContext = createContext({
-  token: null,
-  user: null,
-  loading: true,
-  sessionEnded: false,
-  signIn: async () => {},
-  signOut: async () => {},
-});
+function readSession() {
+  try {
+    const session = JSON.parse(window.localStorage.getItem(SESSION_KEY));
+    return session?.token && session?.user ? session : null;
+  } catch (_error) {
+    return null;
+  }
+}
 
 export function AuthProvider({ children }) {
-  const [token, setToken] = useState(null);
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
+  const [session, setSession] = useState(readSession);
   const [sessionEnded, setSessionEnded] = useState(false);
 
-  useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(SESSION_KEY);
-      if (stored) {
-        const session = JSON.parse(stored);
-        setToken(session.token || null);
-        setUser(session.user || null);
-      }
-    } catch (_error) {
-      window.localStorage.removeItem(SESSION_KEY);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const signIn = useCallback(
+    (token, user) => {
+      const next = { token, user };
+      window.localStorage.setItem(SESSION_KEY, JSON.stringify(next));
+      queryClient.clear();
+      setSessionEnded(false);
+      setSession(next);
+    },
+    [queryClient]
+  );
 
-  const signIn = useCallback(async (nextToken, nextUser) => {
-    setSessionEnded(false);
-    setToken(nextToken);
-    setUser(nextUser);
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify({ token: nextToken, user: nextUser }));
-  }, []);
-
-  const signOut = useCallback(async () => {
-    setToken(null);
-    setUser(null);
+  const signOut = useCallback(() => {
     window.localStorage.removeItem(SESSION_KEY);
-  }, []);
+    // The next person on this phone must not see this one's data.
+    queryClient.clear();
+    setSession(null);
+  }, [queryClient]);
 
-  useEffect(() => {
-    // Ignore late replies that belong to an earlier login.
-    setSessionEndedHandler((endedToken) => {
-      if (endedToken !== token) return;
+  const value = useMemo(() => {
+    const token = session?.token || null;
+    const user = session?.user || null;
+    const onSessionEnded = () => {
+      // Ignore late replies that belong to an earlier login.
+      if (readSession()?.token !== token) return;
       setSessionEnded(true);
       signOut();
-    });
-  }, [token, signOut]);
-
-  const value = useMemo(
-    () => ({
+    };
+    return {
       token,
       user,
-      loading,
+      canManage: user?.role === 'admin' || user?.role === 'manager',
+      isAdmin: user?.role === 'admin',
+      api: createApi(token, onSessionEnded),
       sessionEnded,
       signIn,
       signOut,
-    }),
-    [token, user, loading, sessionEnded, signIn, signOut],
-  );
+    };
+  }, [session, sessionEnded, signIn, signOut]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-export function useAuth() {
-  return useContext(AuthContext);
-}
+export const useAuth = () => useContext(AuthContext);
