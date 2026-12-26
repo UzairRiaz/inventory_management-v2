@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 import { voidFields } from '../utils/void.js';
 
@@ -20,11 +21,12 @@ const receiptSchema = new mongoose.Schema(
     allocations: [
       {
         _id: false,
-        kind: { type: String, enum: ['opening', 'sale'], required: true },
+        kind: { type: String, enum: ['opening', 'sale', 'advance'], required: true },
         sale: { type: objectId, ref: 'Sale' },
         amount: { type: Number, required: true, min: 0.01 },
       },
     ],
+    method: methodField,
     ledgerEntry: { type: objectId, ref: 'LedgerEntry' },
     clientRequestId: clientRequestIdField,
     ...voidFields,

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 import { voidFields } from '../utils/void.js';
 
@@ -22,7 +23,7 @@ const ledgerEntrySchema = new mongoose.Schema(
     entryDate: { type: Date, required: true, default: Date.now },
     description: { type: String, required: true, trim: true },
     item: { type: mongoose.Schema.Types.ObjectId, ref: 'Item' },
-    quantity: { type: Number, min: 1 },
+    quantity: { type: Number, min: 0.001 },
     unitPrice: { type: Number, min: 0 },
     amount: { type: Number, required: true },
     type: { type: String, enum: ['credit', 'debit'], required: true },
@@ -31,6 +32,7 @@ const ledgerEntrySchema = new mongoose.Schema(
     linkedReceipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
     // Entries saved before this field existed have no source.
     source: { type: String, enum: ['manual', 'auto', 'backfill'] },
+    method: methodField,
     category: { type: String, trim: true, maxlength: 60 },
     clientRequestId: clientRequestIdField,
     ...voidFields,

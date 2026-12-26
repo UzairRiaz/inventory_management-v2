@@ -7,9 +7,10 @@ import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Receipt } from '../models/Receipt.js';
 import { Sale } from '../models/Sale.js';
 import { logActivity } from '../utils/activity.js';
-import { applyChosenSplit, loadDues, splitOldestFirst } from '../utils/dues.js';
+import { applyChosenSplit, loadDues, payDues, splitOldestFirst, useAdvance } from '../utils/dues.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, readPaging } from '../utils/paging.js';
 import { withTransaction } from '../utils/transaction.js';
@@ -29,11 +30,6 @@ async function findCustomer(req, id, session = null) {
   return customer;
 }
 
-function checkAgainstTotal(amount, total, customer) {
-  if (total <= 0) throw badRequest(`${customer.name} does not owe anything`);
-  if (amount > total) throw badRequest(`${customer.name} owes ${total}. The payment cannot be more than that.`);
-}
-
 // GET /api/receipts?from&to&q&limit&page — every customer payment, however it was entered
 router.get('/', async (req, res, next) => {
   try {
@@ -46,6 +42,8 @@ router.get('/', async (req, res, next) => {
     const rows = await Sale.aggregate([
       { $match: { ...scope, 'payments.0': { $exists: true }, ...(paidAt && { 'payments.paidAt': paidAt }) } },
       { $unwind: '$payments' },
+      // Counted when the advance itself was received.
+      { $match: { 'payments.fromAdvance': { $ne: true } } },
       {
         $project: {
           customer: 1,
@@ -55,6 +53,7 @@ router.get('/', async (req, res, next) => {
           paidAt: '$payments.paidAt',
           amount: '$payments.amount',
           note: '$payments.note',
+          method: '$payments.method',
           receivedBy: '$payments.receivedBy',
           kind: 'sale',
           sale: '$_id',
@@ -65,7 +64,7 @@ router.get('/', async (req, res, next) => {
         $unionWith: {
           coll: CustomerPayment.collection.name,
           pipeline: [
-            { $match: scope },
+            { $match: { ...scope, fromAdvance: { $ne: true } } },
             {
               $project: {
                 customer: 1,
@@ -75,8 +74,33 @@ router.get('/', async (req, res, next) => {
                 paidAt: 1,
                 amount: 1,
                 note: 1,
+                method: 1,
                 receivedBy: 1,
                 kind: 'opening',
+              },
+            },
+          ],
+        },
+      },
+      {
+        $unionWith: {
+          coll: Receipt.collection.name,
+          pipeline: [
+            { $match: { ...scope, 'allocations.kind': 'advance' } },
+            { $unwind: '$allocations' },
+            { $match: { 'allocations.kind': 'advance' } },
+            {
+              $project: {
+                customer: 1,
+                customerName: 1,
+                receipt: '$_id',
+                payment: '$_id',
+                paidAt: 1,
+                amount: '$allocations.amount',
+                note: 1,
+                method: 1,
+                receivedBy: 1,
+                kind: 'advance',
               },
             },
           ],
@@ -91,6 +115,7 @@ router.get('/', async (req, res, next) => {
           customerName: { $first: '$customerName' },
           paidAt: { $first: '$paidAt' },
           note: { $first: '$note' },
+          method: { $first: '$method' },
           receivedBy: { $first: '$receivedBy' },
           amount: { $sum: '$amount' },
           atSale: { $max: '$atSale' },
@@ -112,20 +137,22 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// POST /api/receipts/preview {customerId, amount?} — what is owed, and the oldest-first split
+// POST /api/receipts/preview {customerId, amount?} — what is owed, and the oldest-first split.
+// `advance` is the part above what is owed. A negative balance is money paid in advance.
 router.post('/preview', async (req, res, next) => {
   try {
     const customer = await findCustomer(req, req.body.customerId);
     const { dues, total } = await loadDues(customer);
     const hasAmount = req.body.amount !== undefined && req.body.amount !== null && req.body.amount !== '';
     const amount = hasAmount ? money(positiveNumber(req.body.amount, 'Amount received')) : 0;
-    if (hasAmount) checkAgainstTotal(amount, total, customer);
 
     res.json({
       customer: { _id: customer._id, name: customer.name, phone: customer.phone },
       total,
       amount,
-      balanceAfter: money(total - amount),
+      advance: money(Math.max(0, amount - total)),
+      balanceAfter: money(total - money(customer.advance) - amount),
+      heldAdvance: money(customer.advance),
       split: splitOldestFirst(amount, dues),
     });
   } catch (error) {
@@ -140,11 +167,11 @@ async function createReceipt(req, session) {
   const { note, allocations } = req.body;
 
   const { dues, total, sales } = await loadDues(customer, session);
-  checkAgainstTotal(amount, total, customer);
+  // Whatever is above the dues is kept for the customer's next credit sale.
+  const extra = money(Math.max(0, amount - total));
   const split = Array.isArray(allocations)
-    ? applyChosenSplit(amount, dues, allocations)
+    ? applyChosenSplit(money(amount - extra), dues, allocations.filter((row) => row.kind !== 'advance'))
     : splitOldestFirst(amount, dues);
-  const parts = split.filter((row) => row.applied > 0);
 
   const receipt = new Receipt({
     organization: customer.organization,
@@ -154,7 +181,11 @@ async function createReceipt(req, session) {
     paidAt,
     note,
     receivedBy: actorName(req),
-    allocations: parts.map(({ kind, sale, applied }) => ({ kind, sale, amount: applied })),
+    method: readMethod(req),
+    allocations: [
+      ...split.filter((row) => row.applied > 0).map(({ kind, sale, applied }) => ({ kind, sale, amount: applied })),
+      ...(extra > 0 ? [{ kind: 'advance', amount: extra }] : []),
+    ],
     clientRequestId: readClientRequestId(req),
   });
 
@@ -170,35 +201,14 @@ async function createReceipt(req, session) {
   });
   receipt.ledgerEntry = ledgerEntry;
 
-  const shared = { paidAt, note, receivedBy: receipt.receivedBy, ledgerEntry, receipt: receipt._id };
-  for (const part of parts) {
-    if (part.kind === 'opening') {
-      const openingBalanceBefore = money(customer.openingBalance);
-      const openingBalanceAfter = money(openingBalanceBefore - part.applied);
-      customer.openingBalance = openingBalanceAfter;
-      await customer.save({ session });
-      await CustomerPayment.create(
-        [
-          {
-            organization: customer.organization,
-            customer: customer._id,
-            customerName: customer.name,
-            amount: part.applied,
-            openingBalanceBefore,
-            openingBalanceAfter,
-            ...shared,
-          },
-        ],
-        { session }
-      );
-    } else {
-      const sale = sales.find((row) => String(row._id) === part.sale);
-      sale.payments.push({ amount: part.applied, ...shared });
-      sale.amountPaid = money(sale.amountPaid + part.applied);
-      sale.remainingAmount = money(sale.remainingAmount - part.applied);
-      await sale.save({ session });
-    }
-  }
+  customer.advance = money(customer.advance + extra);
+  await payDues({
+    customer,
+    split,
+    sales,
+    details: { paidAt, note, method: receipt.method, receivedBy: receipt.receivedBy, ledgerEntry, receipt: receipt._id },
+    session,
+  });
 
   return receipt.save({ session });
 }
@@ -220,7 +230,7 @@ router.post('/', async (req, res, next) => {
 
     const customer = await findCustomer(req, receipt.customer);
     const { total } = await loadDues(customer);
-    res.status(created ? 201 : 200).json({ ...receipt.toObject(), balanceAfter: total });
+    res.status(created ? 201 : 200).json({ ...receipt.toObject(), balanceAfter: money(total - money(customer.advance)) });
   } catch (error) {
     next(error);
   }
@@ -231,7 +241,19 @@ async function voidReceipt(req, session) {
   if (!receipt) throw notFound('Payment not found');
   if (receipt.status === 'void') throw badRequest('This payment has already been cancelled');
 
-  for (const part of receipt.allocations) {
+  const advance = money(receipt.allocations.find((part) => part.kind === 'advance')?.amount);
+  if (advance > 0) {
+    const customer = await findCustomer(req, receipt.customer, session);
+    if (money(customer.advance) < advance) {
+      throw badRequest(
+        `${advance} of this payment was kept as an advance and is already used on a sale. Cancel that sale first.`
+      );
+    }
+    customer.advance = money(customer.advance - advance);
+    await customer.save({ session });
+  }
+
+  for (const part of receipt.allocations.filter((row) => row.kind !== 'advance')) {
     if (part.kind === 'opening') {
       await Customer.updateOne(
         withTenantFilter(req, { _id: receipt.customer }),
@@ -259,7 +281,9 @@ async function voidReceipt(req, session) {
 
   await voidCashEntries({ req, session, ids: [receipt.ledgerEntry] });
   receipt.set({ status: 'void', ...voidDetails(req) });
-  return receipt.save({ session });
+  await receipt.save({ session });
+  await useAdvance({ organization: receipt.organization, customerId: receipt.customer, session });
+  return receipt;
 }
 
 router.post('/:id/void', requireRoles('admin', 'manager'), async (req, res, next) => {

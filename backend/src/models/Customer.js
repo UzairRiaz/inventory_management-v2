@@ -13,6 +13,8 @@ const customerSchema = new mongoose.Schema(
     email: { type: String, trim: true, lowercase: true },
     address: { type: String, trim: true },
     openingBalance: { type: Number, default: 0, min: 0 },
+    // Money received above what was owed. The next credit sale uses it.
+    advance: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }

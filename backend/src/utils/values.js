@@ -3,6 +3,9 @@ import { badRequest } from './errors.js';
 /** Rounds money to 2 decimals so 0.1 + 0.2 style errors never reach a balance. */
 export const money = (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 
+/** Rounds a quantity to 3 decimals, enough for grams and millimetres. */
+export const roundQuantity = (value) => Math.round(Number(value || 0) * 1000) / 1000;
+
 export function positiveNumber(value, label) {
   const number = Number(value);
   if (!Number.isFinite(number) || number <= 0) throw badRequest(`${label} must be greater than 0`);

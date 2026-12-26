@@ -8,13 +8,15 @@ import { Warehouse } from '../models/Warehouse.js';
 import { Customer } from '../models/Customer.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { logActivity } from '../utils/activity.js';
+import { advanceUsedOn, returnAdvance, useAdvance } from '../utils/dues.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, sendList } from '../utils/paging.js';
 import { changeStock } from '../utils/stock.js';
 import { withTransaction } from '../utils/transaction.js';
-import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
+import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber, roundQuantity } from '../utils/values.js';
 import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
@@ -39,8 +41,9 @@ function quantityByItem(lines) {
 /**
  * Prices the requested lines. `previousLines` are the lines already on the sale:
  * they keep the cost they were sold at, so editing an old sale never rewrites its profit.
+ * The discount comes off the total, and so off the profit too.
  */
-async function buildSaleLines({ organization, items, previousLines = [], session }) {
+async function buildSaleLines({ organization, items, previousLines = [], discount = 0, session }) {
   if (!Array.isArray(items) || items.length === 0) throw badRequest('Add at least one item to the sale');
 
   const previous = new Map(previousLines.map((line) => [String(line.item), line]));
@@ -48,7 +51,7 @@ async function buildSaleLines({ organization, items, previousLines = [], session
   const lines = [];
 
   for (const line of items) {
-    const quantity = Number(line.quantity || 0);
+    const quantity = roundQuantity(line.quantity);
     if (!line.itemId || !(quantity > 0)) throw badRequest('Each sale line needs an item and a quantity above 0');
 
     const item = await Item.findOne({ _id: line.itemId, organization }).session(session);
@@ -79,8 +82,11 @@ async function buildSaleLines({ organization, items, previousLines = [], session
   }
 
   const manufacturingTotal = money(lines.reduce((sum, line) => sum + line.lineManufacturingTotal, 0));
-  const sellingTotal = money(lines.reduce((sum, line) => sum + line.lineSellingTotal, 0));
-  return { lines, names, manufacturingTotal, sellingTotal, profit: money(sellingTotal - manufacturingTotal) };
+  const beforeDiscount = money(lines.reduce((sum, line) => sum + line.lineSellingTotal, 0));
+  const taken = money(nonNegativeNumber(discount || 0, 'Discount'));
+  if (taken > beforeDiscount) throw badRequest('The discount cannot be more than the bill');
+  const sellingTotal = money(beforeDiscount - taken);
+  return { lines, names, discount: taken, manufacturingTotal, sellingTotal, profit: money(sellingTotal - manufacturingTotal) };
 }
 
 const totalPaid = (sale) => money(sale.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
@@ -99,6 +105,19 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
   if (sale.paymentType === 'credit') {
     // Switching to credit means the money was not received after all.
     if (previousType === 'cash' && atSale) await voidPayment({ req, sale, payment: atSale, session });
+
+    // A smaller bill gives back what it took from the advance, before anything else.
+    const backToAdvance = money(Math.min(advanceUsedOn(sale), Math.max(0, totalPaid(sale) - sale.sellingTotal)));
+    if (backToAdvance > 0) {
+      let left = backToAdvance;
+      for (const payment of sale.payments.filter((row) => row.fromAdvance)) {
+        const part = money(Math.min(left, payment.amount));
+        left = money(left - part);
+        if (part === payment.amount) payment.deleteOne();
+        else payment.amount = money(payment.amount - part);
+      }
+      await returnAdvance({ sale, amount: backToAdvance, session });
+    }
 
     const paid = totalPaid(sale);
     if (paid > sale.sellingTotal) {
@@ -138,7 +157,7 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
       description,
       linkedSale: sale._id,
     });
-    sale.payments.push({ amount: difference, paidAt, note: FULL_PAYMENT_NOTE, receivedBy: actorName(req), ledgerEntry });
+    sale.payments.push({ amount: difference, paidAt, note: FULL_PAYMENT_NOTE, method: readMethod(req), receivedBy: actorName(req), ledgerEntry });
   } else if (difference < 0) {
     throw badRequest('The sale total cannot be lower than the payments already received');
   }
@@ -197,9 +216,10 @@ async function createSale(req, session) {
     throw badRequest('Choose or add a saved customer to sell on credit');
   }
 
-  const { lines, names, manufacturingTotal, sellingTotal, profit } = await buildSaleLines({
+  const { lines, names, discount, manufacturingTotal, sellingTotal, profit } = await buildSaleLines({
     organization,
     items,
+    discount: req.body.discount,
     session,
   });
 
@@ -218,6 +238,7 @@ async function createSale(req, session) {
     amountPaid: paid,
     remainingAmount: money(sellingTotal - paid),
     payments: [],
+    discount,
     manufacturingTotal,
     sellingTotal,
     profit,
@@ -254,12 +275,16 @@ async function createSale(req, session) {
       amount: paid,
       paidAt: date,
       note: paymentType === 'cash' ? FULL_PAYMENT_NOTE : 'Initial partial payment',
+      method: readMethod(req),
       receivedBy: actorName(req),
       ledgerEntry,
     });
   }
 
-  return sale.save({ session });
+  await sale.save({ session });
+  if (!(sale.remainingAmount > 0 && customer?.advance > 0)) return sale;
+  await useAdvance({ organization, customerId: customer._id, session, paidAt: date });
+  return Sale.findById(sale._id).session(session);
 }
 
 router.post('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
@@ -451,7 +476,7 @@ router.get('/payments', requireRoles('admin', 'manager', 'staff'), async (req, r
     ).sort({ soldAt: -1 });
 
     const paymentRecords = sales.flatMap((sale) =>
-      (sale.payments || []).map((payment) => ({
+      (sale.payments || []).filter((payment) => !payment.fromAdvance).map((payment) => ({
         paymentId: payment._id,
         saleId: sale._id,
         customerName: sale.customerName,
@@ -544,7 +569,7 @@ router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (r
         description: `Payment received from ${sale.customerName}`,
         linkedSale: sale._id,
       });
-      sale.payments.push({ amount, paidAt, note: req.body.note, receivedBy: actorName(req), ledgerEntry, clientRequestId });
+      sale.payments.push({ amount, paidAt, note: req.body.note, method: readMethod(req), receivedBy: actorName(req), ledgerEntry, clientRequestId });
       sale.amountPaid = money(sale.amountPaid + amount);
       sale.remainingAmount = money(sale.remainingAmount - amount);
       await sale.save({ session });
@@ -567,7 +592,7 @@ router.post('/:id/payments', requireRoles('admin', 'manager', 'staff'), async (r
 async function updateSale(req, session) {
   const sale = await findOpenSale(req, req.params.id, session);
   const { organization } = sale;
-  const { customerId, customerName, paymentType, soldAt, items } = req.body;
+  const { customerId, customerName, paymentType, soldAt, items, discount } = req.body;
   const previousType = sale.paymentType;
   const previousSoldAt = sale.soldAt;
   const previousCustomer = String(sale.customer || '');
@@ -587,14 +612,21 @@ async function updateSale(req, session) {
   if (String(sale.customer || '') !== previousCustomer && sale.payments.some((payment) => payment.receipt)) {
     throw badRequest('A customer payment covers this sale. Cancel that payment before changing the customer.');
   }
+  if (String(sale.customer || '') !== previousCustomer && advanceUsedOn(sale) > 0) {
+    throw badRequest('This sale used the customer\'s advance, so the customer cannot be changed. Cancel the sale instead.');
+  }
   if (sale.paymentType === 'credit' && previousType === 'cash' && !sale.customer) {
     throw badRequest('Choose or add a saved customer to sell on credit');
   }
 
-  if (items !== undefined) {
+  if (items !== undefined || discount !== undefined) {
     const { lines, names, ...totals } = await buildSaleLines({
       organization,
-      items,
+      items:
+        items ??
+        sale.items.map(({ item, quantity, unitSellingPrice }) => ({ itemId: item, quantity, unitSellingPrice })),
+      // Earlier versions of the app do not know about discounts, and must not remove one.
+      discount: discount ?? sale.discount,
       previousLines: sale.items,
       session,
     });
@@ -620,7 +652,9 @@ async function updateSale(req, session) {
   }
 
   await settleEditedSale({ req, sale, previousType, previousSoldAt, session });
-  return sale.save({ session });
+  await sale.save({ session });
+  await useAdvance({ organization, customerId: sale.customer, session });
+  return Sale.findById(sale._id).session(session);
 }
 
 router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
@@ -658,8 +692,11 @@ async function voidSale(req, session) {
   }
   await voidCashEntries({ req, session, ids: sale.payments.map((payment) => payment.ledgerEntry) });
 
+  await returnAdvance({ sale, amount: advanceUsedOn(sale), session });
   sale.set({ status: 'void', ...voidDetails(req) });
-  return sale.save({ session });
+  await sale.save({ session });
+  await useAdvance({ organization: sale.organization, customerId: sale.customer, session });
+  return sale;
 }
 
 const handleVoidSale = async (req, res, next) => {
@@ -689,6 +726,9 @@ const handleVoidPayment = async (req, res, next) => {
       if (payment.receipt) {
         throw badRequest('This is part of a larger customer payment. Cancel the whole payment instead.');
       }
+      if (payment.fromAdvance) {
+        throw badRequest('This was paid from the customer\'s advance. Cancel the sale to give the advance back.');
+      }
       if (sale.paymentType === 'cash') {
         throw badRequest('This was a cash sale. If the money was not received, edit the sale and change it to Credit.');
       }
@@ -698,7 +738,8 @@ const handleVoidPayment = async (req, res, next) => {
       sale.amountPaid = totalPaid(sale);
       sale.remainingAmount = money(sale.sellingTotal - sale.amountPaid);
       await sale.save({ session });
-      return { sale, amount };
+      await useAdvance({ organization: sale.organization, customerId: sale.customer, session });
+      return { sale: await Sale.findById(sale._id).session(session), amount };
     });
 
     await logActivity(req, 'SALE_PAYMENT_VOID', 'Sale', sale._id, {

@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 import { voidDetailFields, voidFields } from '../utils/void.js';
 
@@ -7,6 +8,7 @@ const purchasePaymentFields = {
   paidAt: { type: Date, default: Date.now },
   note: { type: String, trim: true },
   recordedBy: { type: String, trim: true },
+  method: methodField,
   ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
   clientRequestId: clientRequestIdField,
 };
@@ -38,7 +40,7 @@ const purchaseSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Vendor',
     },
-    quantity: { type: Number, required: true, min: 1 },
+    quantity: { type: Number, required: true, min: 0.001 },
     unitPrice: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, default: 0 },
     supplier: { type: String, trim: true, default: '' },

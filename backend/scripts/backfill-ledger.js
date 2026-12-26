@@ -13,7 +13,8 @@
 //   "add"   different money: add a new entry
 //
 // Every version of the app stored a link on a payment when it created its entry, so a
-// payment without a link was never recorded. Added entries have source "backfill".
+// payment without a link was never recorded. The exception is a payment made from a
+// customer's advance, which was recorded when it was received. Added entries have source "backfill".
 // Running it again changes nothing.
 import fs from 'node:fs';
 import mongoose from 'mongoose';
@@ -165,7 +166,7 @@ for (const organization of await db.collection('organizations').find().sort({ co
   );
 
   const missing = payments
-    .filter(({ payment }) => !payment.ledgerEntry && round(payment.amount) > 0)
+    .filter(({ payment }) => !payment.ledgerEntry && !payment.fromAdvance && round(payment.amount) > 0)
     .map((row) => ({ ...row, amount: round(row.payment.amount), date: row.payment.paidAt || row.fallbackDate }))
     .sort((a, b) => a.date - b.date);
 

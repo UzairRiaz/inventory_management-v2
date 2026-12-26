@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { Customer } from '../models/Customer.js';
+import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Sale } from '../models/Sale.js';
 import { badRequest } from './errors.js';
 import { money } from './values.js';
@@ -64,7 +65,78 @@ export function applyChosenSplit(amount, dues, allocations) {
 }
 
 /**
- * Every customer with what they owe. Old credit sales made to a typed-in name have no
+ * Writes the applied parts of a split onto the opening balance and the sales.
+ * `details` are the fields every one of these payments shares.
+ */
+export async function payDues({ customer, split, sales, details, session }) {
+  for (const part of split.filter((row) => row.applied > 0)) {
+    if (part.kind === 'opening') {
+      const openingBalanceBefore = money(customer.openingBalance);
+      const openingBalanceAfter = money(openingBalanceBefore - part.applied);
+      customer.openingBalance = openingBalanceAfter;
+      await CustomerPayment.create(
+        [
+          {
+            organization: customer.organization,
+            customer: customer._id,
+            customerName: customer.name,
+            amount: part.applied,
+            openingBalanceBefore,
+            openingBalanceAfter,
+            ...details,
+          },
+        ],
+        { session }
+      );
+    } else {
+      const sale = sales.find((row) => String(row._id) === part.sale);
+      sale.payments.push({ amount: part.applied, ...details });
+      sale.amountPaid = money(sale.amountPaid + part.applied);
+      sale.remainingAmount = money(sale.remainingAmount - part.applied);
+      await sale.save({ session });
+    }
+  }
+  await customer.save({ session });
+}
+
+/**
+ * Uses the customer's advance on whatever they owe, oldest first. Called after every
+ * change, so nobody has an advance and unpaid sales at the same time. It adds nothing to
+ * the cash book: the money was recorded when it was received.
+ */
+export async function useAdvance({ organization, customerId, session, paidAt = new Date() }) {
+  if (!customerId) return;
+  const customer = await Customer.findOne({ _id: customerId, organization }).session(session);
+  if (!(customer?.advance > 0)) return;
+
+  const { dues, total, sales } = await loadDues(customer, session);
+  const amount = money(Math.min(customer.advance, total));
+  if (amount <= 0) return;
+  customer.advance = money(customer.advance - amount);
+  await payDues({
+    customer,
+    sales,
+    split: splitOldestFirst(amount, dues),
+    details: { paidAt, note: 'From advance', fromAdvance: true },
+    session,
+  });
+}
+
+export const advanceUsedOn = (sale) =>
+  money(sale.payments.filter((payment) => payment.fromAdvance).reduce((sum, payment) => sum + payment.amount, 0));
+
+/** Puts money that a sale took from the advance back. */
+export async function returnAdvance({ sale, amount, session }) {
+  if (!(amount > 0)) return;
+  await Customer.updateOne(
+    { _id: sale.customer, organization: sale.organization },
+    { $inc: { advance: amount } },
+    { session }
+  );
+}
+
+/**
+ * Every customer with what they owe. A negative total is money they paid in advance. Old credit sales made to a typed-in name have no
  * customer record, so they get their own row with `customerId: null`.
  */
 export async function customerBalances(organizationId) {
@@ -95,7 +167,8 @@ export async function customerBalances(organizationId) {
       address: customer.address,
       openingBalance: opening,
       creditSales: credit,
-      total: money(opening + credit),
+      advance: money(customer.advance),
+      total: money(opening + credit - money(customer.advance)),
       lastSaleAt: row?.lastSaleAt || null,
     };
   });

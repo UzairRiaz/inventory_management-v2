@@ -63,23 +63,30 @@ test('the split can be changed, but must fit the amount and the balances', async
   assert.equal((await shop.sale(shop.older)).remainingAmount, 500);
 });
 
-test('more than what is owed is refused', async () => {
+test('an amount that is not above zero is refused', async () => {
   const shop = await shopWithDues();
-  for (const amount of [1300.01, 0, -5, 'abc']) assert.equal((await shop.pay({ amount })).status, 400);
-  assert.equal((await shop.preview(1301)).status, 400);
-  assert.equal((await shop.pay({ amount: 1300 })).body.balanceAfter, 0);
-  assert.match((await shop.pay({ amount: 1 })).body.message, /does not owe anything/);
+  for (const amount of [0, -5, 'abc']) {
+    assert.equal((await shop.pay({ amount })).status, 400);
+    assert.equal((await shop.preview(amount)).status, 400);
+  }
+  assert.deepEqual(await shop.due(), { opening: 500, sales: 800, total: 1300 });
 });
 
-test('a double tap records one payment, and two at once never take too much', async () => {
+test('a double tap records one payment, and two at once never pay a bill twice', async () => {
   const shop = await shopWithDues();
   const taps = await Promise.all([1, 2, 3].map(() => shop.pay({ amount: 100, clientRequestId: 'tap' })));
   assert.equal(new Set(taps.map((tap) => tap.body._id)).size, 1);
   assert.equal((await shop.due()).total, 1200);
 
   const both = await Promise.all([shop.pay({ amount: 700 }), shop.pay({ amount: 700 })]);
-  assert.deepEqual(both.map((result) => result.status).sort(), [201, 400]);
-  assert.equal((await shop.due()).total, 500);
+  assert.deepEqual(both.map((result) => result.status), [201, 201]);
+  // 1,200 was owed and 1,400 came in: every bill is paid once and 200 is kept as an advance.
+  assert.deepEqual(await shop.due(), { opening: 0, sales: 0, total: -200 });
+  for (const row of [shop.older, shop.newer]) {
+    const sale = await shop.sale(row);
+    assert.deepEqual([sale.amountPaid, sale.remainingAmount], [sale.sellingTotal, 0]);
+  }
+  assert.equal((await shop.ledger()).reduce((sum, entry) => sum + entry.amount, 0), 1500);
 });
 
 test('voiding a payment puts every balance back and keeps the record', async () => {

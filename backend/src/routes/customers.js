@@ -4,11 +4,13 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Customer } from '../models/Customer.js';
 import { CustomerPayment } from '../models/CustomerPayment.js';
+import { Receipt } from '../models/Receipt.js';
 import { Sale } from '../models/Sale.js';
 import { logActivity } from '../utils/activity.js';
-import { customerBalances } from '../utils/dues.js';
+import { customerBalances, useAdvance } from '../utils/dues.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { withTransaction } from '../utils/transaction.js';
 import { dateOr, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
@@ -18,9 +20,10 @@ const router = Router();
 
 /**
  * The account as a running balance, oldest first. A payment that covered several
- * sales is one line. The last balance is what the customer owes now.
+ * sales is one line. The last balance is what the customer owes now, or their advance
+ * when it is negative. An advance counts when it was received, not when it was used.
  */
-function buildStatement({ openingBalance, sales, payments }) {
+function buildStatement({ openingBalance, sales, payments, advances }) {
   const openingPaid = payments
     .filter((payment) => payment.type === 'opening_balance_payment')
     .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
@@ -33,7 +36,7 @@ function buildStatement({ openingBalance, sales, payments }) {
   });
 
   const paymentRows = new Map();
-  for (const payment of payments) {
+  for (const payment of [...payments.filter((row) => !row.fromAdvance), ...advances]) {
     const id = String(payment.receipt || payment.paymentId);
     const row = paymentRows.get(id) || {
       kind: 'payment',
@@ -44,6 +47,7 @@ function buildStatement({ openingBalance, sales, payments }) {
       date: payment.paidAt,
       note: payment.note,
       receivedBy: payment.receivedBy,
+      method: payment.method,
       charge: 0,
       paid: 0,
     };
@@ -124,6 +128,15 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       .sort({ paidAt: -1 })
       .lean();
 
+    const advanceReceipts = await Receipt.find({ organization, customer: customerId, 'allocations.kind': 'advance', ...ACTIVE }).lean();
+    const advances = advanceReceipts.map((receipt) => ({
+      ...receipt,
+      type: 'advance',
+      receipt: receipt._id,
+      paymentId: receipt._id,
+      amount: receipt.allocations.find((part) => part.kind === 'advance').amount,
+    }));
+
     const creditSalesOutstanding = sales
       .filter((sale) => sale.paymentType === 'credit')
       .reduce((sum, sale) => sum + Number(sale.remainingAmount || 0), 0);
@@ -146,6 +159,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
         note: payment.note,
         receivedBy: payment.receivedBy,
         receipt: payment.receipt,
+        method: payment.method,
+        fromAdvance: payment.fromAdvance,
         remainingAmount: sale.remainingAmount,
         paymentType: sale.paymentType,
       }))
@@ -163,6 +178,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       note: payment.note,
       receivedBy: payment.receivedBy,
       receipt: payment.receipt,
+      method: payment.method,
+      fromAdvance: payment.fromAdvance,
       remainingOutstanding: payment.openingBalanceAfter,
       openingBalanceBefore: payment.openingBalanceBefore,
       openingBalanceAfter: payment.openingBalanceAfter,
@@ -209,6 +226,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
         openingBalance,
         creditSalesOutstanding,
         totalOutstanding,
+        advance: money(customer.advance),
+        balance: money(totalOutstanding - money(customer.advance)),
         totalSalesCount: sales.length,
         lastSaleDate,
         lifetimeSellingTotal: sales.reduce((sum, sale) => sum + Number(sale.sellingTotal || 0), 0),
@@ -217,7 +236,7 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       sales,
       payments,
       timeline,
-      statement: buildStatement({ openingBalance, sales, payments }),
+      statement: buildStatement({ openingBalance, sales, payments, advances }),
     });
   } catch (error) {
     next(error);
@@ -289,6 +308,11 @@ router.put('/:customerId', requireRoles('admin', 'manager'), async (req, res, ne
       return res.status(404).json({ message: 'Customer not found' });
     }
 
+    if (customer.advance > 0 && customer.openingBalance > 0) {
+      const { organization, _id: customerId } = customer;
+      await withTransaction((session) => useAdvance({ organization, customerId, session }));
+    }
+
     await logActivity(req, 'CUSTOMER_UPDATE', 'Customer', customer._id, { name: customer.name });
 
     res.json(customer);
@@ -334,6 +358,7 @@ async function receiveOpeningBalancePayment(req, session) {
         note: req.body.note,
         paidAt,
         receivedBy: actorName(req),
+        method: readMethod(req),
         openingBalanceBefore,
         openingBalanceAfter,
         ledgerEntry,
@@ -380,6 +405,8 @@ const handleVoidPayment = async (req, res, next) => {
         throw badRequest('This is part of a larger customer payment. Cancel the whole payment instead.');
       }
 
+      if (payment.fromAdvance) throw badRequest('This was paid from the customer\'s advance, so there is no money to give back.');
+
       const customer = await Customer.findOne(withTenantFilter(req, { _id: customerId })).session(session);
       if (!customer) throw notFound('Customer not found');
 
@@ -388,7 +415,8 @@ const handleVoidPayment = async (req, res, next) => {
       await voidCashEntries({ req, session, ids: [payment.ledgerEntry] });
       payment.set({ status: 'void', ...voidDetails(req) });
       await payment.save({ session });
-      return { customer, payment };
+      await useAdvance({ organization: customer.organization, customerId: customer._id, session });
+      return { customer: await Customer.findById(customer._id).session(session), payment };
     });
 
     await logActivity(req, 'CUSTOMER_PAYMENT_VOID', 'Customer', customer._id, {

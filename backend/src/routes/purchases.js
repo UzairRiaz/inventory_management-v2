@@ -9,11 +9,12 @@ import { Warehouse } from '../models/Warehouse.js';
 import { logActivity } from '../utils/activity.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, exactText, sendList } from '../utils/paging.js';
 import { changeStock } from '../utils/stock.js';
 import { withTransaction } from '../utils/transaction.js';
-import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
+import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber, roundQuantity } from '../utils/values.js';
 import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
@@ -155,7 +156,7 @@ async function createPurchase(req, session) {
   const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
   const { warehouseId, itemId, rawMaterialName, supplier, vendorId, note, paymentType = 'cash' } = req.body;
   const category = req.body.purchaseCategory === 'raw_material' ? 'raw_material' : 'item';
-  const quantity = positiveNumber(req.body.quantity, 'Quantity');
+  const quantity = roundQuantity(positiveNumber(req.body.quantity, 'Quantity'));
   const price = nonNegativeNumber(req.body.unitPrice || 0, 'Price');
 
   if (!['cash', 'credit'].includes(paymentType)) throw badRequest('Payment type must be cash or credit');
@@ -224,6 +225,7 @@ async function createPurchase(req, session) {
       paidAt: purchasedAt,
       note: 'Full payment at purchase',
       recordedBy: actorName(req),
+      method: readMethod(req),
       ledgerEntry,
     });
   }
@@ -380,6 +382,7 @@ router.post('/:id/payments', async (req, res, next) => {
         paidAt,
         note: req.body.note || '',
         recordedBy: actorName(req),
+        method: readMethod(req),
         ledgerEntry,
         clientRequestId,
       });

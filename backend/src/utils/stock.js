@@ -1,6 +1,7 @@
 import { Stock } from '../models/Stock.js';
 import { StockMovement } from '../models/StockMovement.js';
 import { badRequest } from './errors.js';
+import { roundQuantity } from './values.js';
 
 /**
  * The only way stock changes. Adds `delta` (negative to remove), refuses to go below
@@ -13,11 +14,12 @@ export async function changeStock({
   warehouse,
   item,
   itemName,
-  delta,
+  delta: change,
   session,
   movement,
   shortageMessage,
 }) {
+  const delta = roundQuantity(change);
   if (!delta) return null;
   const key = { organization, warehouse, item };
 
@@ -36,6 +38,12 @@ export async function changeStock({
     throw badRequest(
       shortageMessage?.(available) || `Not enough stock for ${itemName || 'this item'}. Available: ${available}`
     );
+  }
+
+  // 0.3 - 0.1 leaves 0.19999999999999998, which would refuse a later sale of 0.2.
+  if (stock.quantity !== roundQuantity(stock.quantity)) {
+    stock.quantity = roundQuantity(stock.quantity);
+    await stock.save({ session });
   }
 
   await StockMovement.create([{ ...key, delta, balance: stock.quantity, ...movement }], { session });

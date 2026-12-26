@@ -7,6 +7,7 @@ import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { findAutomaticEntries } from '../utils/ledger.js';
+import { METHODS, readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, readPaging } from '../utils/paging.js';
 import { dateOr, dateRange, money, positiveNumber } from '../utils/values.js';
@@ -19,18 +20,20 @@ router.use(requireTenant);
 router.use(requireRoles('admin', 'manager'));
 
 function listFilter(req) {
-  const { q, type, filter } = req.query;
+  const { q, type, filter, method } = req.query;
   const entryDate = dateRange(req.query);
   const text = containsText(q);
   return withTenantFilter(req, {
     ...(filter === 'void' ? { status: 'void' } : ACTIVE),
     ...(entryDate && { entryDate }),
     ...(['credit', 'debit'].includes(type) && { type }),
+    ...(METHODS.includes(method) && { method }),
+    ...(method === 'none' && { method: null }),
     ...(text && { $or: [{ description: text }, { category: text }] }),
   });
 }
 
-// GET /api/ledger?from&to&q&type=credit|debit&filter=void&limit&page
+// GET /api/ledger?from&to&q&type=credit|debit&method=cash|bank|wallet|none&filter=void&limit&page
 // `automatic` rows come from a sale, payment or purchase and cannot be changed here.
 router.get('/', async (req, res, next) => {
   try {
@@ -53,22 +56,25 @@ router.get('/', async (req, res, next) => {
   }
 });
 
-// GET /api/ledger/profit/summary?from&to — money in, money out and the difference
+// GET /api/ledger/profit/summary?from&to — money in, money out and the difference, also per way of payment
 router.get('/profit/summary', async (req, res, next) => {
   try {
     const amountOf = (type) => ({ $sum: { $cond: [{ $eq: ['$type', type] }, '$amount', 0] } });
-    const [summary] = await LedgerEntry.aggregate([
+    const groups = await LedgerEntry.aggregate([
       { $match: listFilter(req) },
-      { $group: { _id: null, creditTotal: amountOf('credit'), debitTotal: amountOf('debit'), totalEntries: { $sum: 1 } } },
+      { $group: { _id: { $ifNull: ['$method', 'none'] }, in: amountOf('credit'), out: amountOf('debit'), entries: { $sum: 1 } } },
     ]);
+    const total = (key) => money(groups.reduce((sum, group) => sum + group[key], 0));
 
-    const creditTotal = money(summary?.creditTotal);
-    const debitTotal = money(summary?.debitTotal);
     res.json({
-      creditTotal,
-      debitTotal,
-      totalEntries: summary?.totalEntries || 0,
-      profit: money(creditTotal - debitTotal),
+      creditTotal: total('in'),
+      debitTotal: total('out'),
+      totalEntries: total('entries'),
+      profit: money(total('in') - total('out')),
+      methods: [...METHODS, 'none']
+        .map((method) => groups.find((group) => group._id === method))
+        .filter(Boolean)
+        .map((group) => ({ method: group._id, in: money(group.in), out: money(group.out) })),
     });
   } catch (error) {
     next(error);
@@ -90,6 +96,7 @@ router.post('/', async (req, res, next) => {
       category: category || undefined,
       linkedSale: linkedSale || undefined,
       source: 'manual',
+      method: readMethod(req),
       clientRequestId: readClientRequestId(req),
     };
 
@@ -137,7 +144,7 @@ async function findManualEntry(req) {
 
 router.put('/:id', async (req, res, next) => {
   try {
-    const { description, amount, type, category, entryDate } = req.body;
+    const { description, amount, type, category, entryDate, method } = req.body;
     const entry = await findManualEntry(req);
     entry.set({
       entryDate: dateOr(entryDate, entry.entryDate),
@@ -145,6 +152,7 @@ router.put('/:id', async (req, res, next) => {
       ...(amount !== undefined && { amount: money(positiveNumber(amount, 'Amount')) }),
       ...(type !== undefined && { type }),
       ...(category !== undefined && { category }),
+      ...(method !== undefined && { method: readMethod(req) }),
     });
     await entry.save();
 

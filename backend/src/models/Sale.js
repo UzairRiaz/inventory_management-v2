@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 import { voidDetailFields, voidFields } from '../utils/void.js';
 
@@ -9,7 +10,7 @@ const saleLineSchema = new mongoose.Schema(
       ref: 'Item',
       required: true,
     },
-    quantity: { type: Number, required: true, min: 1 },
+    quantity: { type: Number, required: true, min: 0.001 },
     unitManufacturingPrice: { type: Number, required: true, min: 0 },
     unitSellingPrice: { type: Number, required: true, min: 0 },
     lineManufacturingTotal: { type: Number, required: true, min: 0 },
@@ -24,6 +25,9 @@ const salePaymentFields = {
   paidAt: { type: Date, default: Date.now },
   note: { type: String, trim: true },
   receivedBy: { type: String, trim: true },
+  method: methodField,
+  // Paid from money the customer gave earlier, which is already in the cash book.
+  fromAdvance: { type: Boolean },
   ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
   receipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
   clientRequestId: clientRequestIdField,
@@ -56,6 +60,8 @@ const saleSchema = new mongoose.Schema(
     // Kept apart from `payments` so everything that adds up payments stays correct.
     voidedPayments: [{ ...salePaymentFields, ...voidDetailFields }],
     manufacturingTotal: { type: Number, required: true, min: 0 },
+    // Taken off the whole bill. `sellingTotal` is what the customer pays, after it.
+    discount: { type: Number, min: 0, default: 0 },
     sellingTotal: { type: Number, required: true, min: 0 },
     profit: { type: Number, required: true },
     clientRequestId: clientRequestIdField,

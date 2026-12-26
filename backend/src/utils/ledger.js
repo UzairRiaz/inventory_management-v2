@@ -3,6 +3,7 @@ import { CustomerPayment } from '../models/CustomerPayment.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { Purchase } from '../models/Purchase.js';
 import { Sale } from '../models/Sale.js';
+import { readMethod } from './method.js';
 import { voidDetails } from './void.js';
 
 /** Records money in (credit) or out (debit) that came from a sale, payment or purchase. */
@@ -13,6 +14,7 @@ export async function addCashEntry({ req, session, ...entry }) {
         organization: new mongoose.Types.ObjectId(req.tenant.organizationId),
         createdBy: new mongoose.Types.ObjectId(req.auth.sub),
         source: 'auto',
+        method: readMethod(req),
         ...entry,
       },
     ],
