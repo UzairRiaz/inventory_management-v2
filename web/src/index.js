@@ -12,15 +12,8 @@ root.render(<App />);
 // Register the service worker for PWA offline support.
 // Change register() to unregister() to disable PWA.
 serviceWorkerRegistration.register({
+  // The user chooses when to reload, so a half-entered sale is never lost.
   onUpdate: (registration) => {
-    const waitingServiceWorker = registration.waiting;
-    if (waitingServiceWorker) {
-      waitingServiceWorker.addEventListener('statechange', (event) => {
-        if (event.target.state === 'activated') {
-          window.location.reload();
-        }
-      });
-      waitingServiceWorker.postMessage({ type: 'SKIP_WAITING' });
-    }
+    window.dispatchEvent(new CustomEvent('app-update-ready', { detail: registration }));
   },
 });

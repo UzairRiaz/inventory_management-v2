@@ -13,6 +13,10 @@ import superadminRoutes from './superadmin.js';
 import ledgerRoutes from './ledger.js';
 import activityRoutes from './activity.js';
 import purchaseRoutes from './purchases.js';
+import receiptRoutes from './receipts.js';
+import closingRoutes from './closings.js';
+import shopRoutes from './shop.js';
+import dashboardRoutes from './dashboard.js';
 
 const router = Router();
 
@@ -30,5 +34,9 @@ router.use('/sales', saleRoutes);
 router.use('/ledger', ledgerRoutes);
 router.use('/activity', activityRoutes);
 router.use('/purchases', purchaseRoutes);
+router.use('/receipts', receiptRoutes);
+router.use('/closings', closingRoutes);
+router.use('/shop', shopRoutes);
+router.use('/dashboard', dashboardRoutes);
 
 export default router;

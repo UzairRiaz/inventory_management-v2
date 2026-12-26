@@ -5,37 +5,65 @@ import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Purchase } from '../models/Purchase.js';
 import { Item } from '../models/Item.js';
 import { Vendor } from '../models/Vendor.js';
-import { Stock } from '../models/Stock.js';
 import { Warehouse } from '../models/Warehouse.js';
 import { logActivity } from '../utils/activity.js';
+import { badRequest, notFound } from '../utils/errors.js';
+import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { readMethod } from '../utils/method.js';
+import { createOnce, readClientRequestId } from '../utils/once.js';
+import { containsText, exactText, sendList } from '../utils/paging.js';
+import { changeStock } from '../utils/stock.js';
+import { withTransaction } from '../utils/transaction.js';
+import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber, roundQuantity } from '../utils/values.js';
+import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
 
 router.use(requireAuth);
 router.use(requireTenant);
+// Purchases show cost prices, so staff have no access to them.
+router.use(requireRoles('admin', 'manager'));
 
-// GET /api/purchases — list all purchases
-router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+const withNames = (query) =>
+  query
+    .populate('item', 'name sku manufacturingPrice sellingPrice itemType')
+    .populate('warehouse', 'name')
+    .populate('vendor', 'name phone email');
+
+const itemNameOf = (purchase) => purchase.item?.name || 'item';
+const paidTo = (purchase) => (purchase.supplier ? ` to ${purchase.supplier}` : '');
+
+// GET /api/purchases?from&to&q&filter=unpaid|void&vendorId&supplier&limit&page
+router.get('/', async (req, res, next) => {
   try {
-    const purchases = await Purchase.find(withTenantFilter(req))
-      .populate('item', 'name sku manufacturingPrice sellingPrice itemType')
-      .populate('warehouse', 'name')
-      .populate('vendor', 'name phone email')
-      .sort({ purchasedAt: -1 });
+    const { filter, vendorId, supplier, q } = req.query;
+    const purchasedAt = dateRange(req.query);
+    const search = containsText(q);
+    const conditions = [filter === 'void' ? { status: 'void' } : ACTIVE];
 
-    res.json(purchases);
+    if (filter === 'unpaid') conditions.push({ paymentType: 'credit', remainingAmount: { $gt: 0 } });
+    if (purchasedAt) conditions.push({ purchasedAt });
+    // Older purchases only have the supplier's name, so a vendor can be matched by either.
+    const from = [vendorId && { vendor: vendorId }, supplier && { supplier: exactText(supplier) }].filter(Boolean);
+    if (from.length > 0) conditions.push({ $or: from });
+    if (req.query.noSupplier) conditions.push({ vendor: null, supplier: { $in: [null, ''] } });
+    if (search) {
+      const items = await Item.find(withTenantFilter(req, { name: search })).distinct('_id');
+      conditions.push({ $or: [{ supplier: search }, { item: { $in: items } }] });
+    }
+
+    const query = Purchase.find(withTenantFilter(req, { $and: conditions }));
+    await sendList(req, res, withNames(query).sort({ purchasedAt: -1, _id: -1 }));
   } catch (err) {
     next(err);
   }
 });
 
 // GET /api/purchases/summary — total credit purchases outstanding (amount we owe)
-router.get('/summary', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+router.get('/summary', async (req, res, next) => {
   try {
-    const match = withTenantFilter(req, { paymentType: 'credit', remainingAmount: { $gt: 0 } });
-
     const result = await Purchase.aggregate([
-      { $match: { organization: new mongoose.Types.ObjectId(req.tenant.organizationId), paymentType: 'credit', remainingAmount: { $gt: 0 } } },
+      { $match: withTenantFilter(req, { paymentType: 'credit', remainingAmount: { $gt: 0 }, ...ACTIVE }) },
       { $group: { _id: null, totalToPay: { $sum: '$remainingAmount' } } },
     ]);
 
@@ -45,153 +73,193 @@ router.get('/summary', requireRoles('admin', 'manager', 'staff'), async (req, re
   }
 });
 
-// POST /api/purchases — create purchase (+ adjusts stock, + updates item mfg price)
-router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
+// GET /api/purchases/suppliers — every supplier with what we owe them
+router.get('/suppliers', async (req, res, next) => {
   try {
-    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
-    const {
-      warehouseId,
-      itemId,
-      rawMaterialName,
-      quantity,
-      unitPrice,
-      supplier,
-      vendorId,
-      purchaseCategory = 'item',
-      note,
-      paymentType = 'cash',
-      purchasedAt,
-    } = req.body;
-
-    const qty = Number(quantity || 0);
-    if (!warehouseId || qty <= 0) {
-      return res.status(400).json({ message: 'warehouseId and quantity (>0) are required' });
-    }
-
-    const category = purchaseCategory === 'raw_material' ? 'raw_material' : 'item';
-
-    if (category === 'raw_material' && !vendorId) {
-      return res.status(400).json({ message: 'vendorId is required for raw material purchases' });
-    }
-
-    if (category === 'item' && !itemId) {
-      return res.status(400).json({ message: 'itemId is required for finished item purchases' });
-    }
-
-    const materialName = String(rawMaterialName || '').trim();
-    if (category === 'raw_material' && !materialName) {
-      return res.status(400).json({ message: 'rawMaterialName is required for raw material purchases' });
-    }
-
-    const [warehouse, vendor] = await Promise.all([
-      Warehouse.findOne({ _id: warehouseId, organization }),
-      vendorId ? Vendor.findOne({ _id: vendorId, organization }) : Promise.resolve(null),
+    const [vendors, totals] = await Promise.all([
+      Vendor.find(withTenantFilter(req)).sort({ name: 1 }).lean(),
+      Purchase.aggregate([
+        { $match: withTenantFilter(req, { ...ACTIVE }) },
+        {
+          $group: {
+            _id: { vendor: '$vendor', supplier: '$supplier' },
+            owed: { $sum: { $cond: [{ $eq: ['$paymentType', 'credit'] }, '$remainingAmount', 0] } },
+            purchases: { $sum: 1 },
+            lastPurchaseAt: { $max: '$purchasedAt' },
+          },
+        },
+      ]),
     ]);
 
-    if (!warehouse) return res.status(404).json({ message: 'Warehouse not found for tenant' });
-    if (vendorId && !vendor) return res.status(404).json({ message: 'Vendor not found for tenant' });
-
-    let item;
-    let resolvedItemId = itemId;
-
-    if (category === 'raw_material') {
-      item = await Item.findOne({ organization, name: materialName });
-      if (item && (item.itemType || 'finished_good') !== 'raw_material') {
-        return res.status(400).json({ message: 'An item with this name already exists as a finished good' });
-      }
-      if (!item) {
-        const price = Number(unitPrice || 0);
-        item = await Item.create({
-          organization,
-          name: materialName,
-          itemType: 'raw_material',
-          manufacturingPrice: price,
-          sellingPrice: 0,
-        });
-      }
-      resolvedItemId = item._id;
-    } else {
-      item = await Item.findOne({ _id: itemId, organization });
-      if (!item) return res.status(404).json({ message: 'Item not found for tenant' });
-
-      const itemType = item.itemType || 'finished_good';
-      if (itemType !== 'finished_good') {
-        return res.status(400).json({ message: 'Selected item must be a finished good' });
-      }
+    const nameKey = (name) => String(name || '').trim().toLowerCase();
+    const rows = new Map();
+    const vendorKeyByName = new Map();
+    for (const vendor of vendors) {
+      const { _id, name, phone, email, address, isActive } = vendor;
+      rows.set(String(_id), { vendorId: _id, name, phone, email, address, isActive, owed: 0, purchases: 0, lastPurchaseAt: null });
+      vendorKeyByName.set(nameKey(name), String(_id));
     }
-
-    const supplierName = vendor?.name || supplier || '';
-
-    const price = Number(unitPrice || 0);
-    const totalAmount = qty * price;
-    const paidAmount = paymentType === 'cash' ? totalAmount : 0;
-    const remainingAmount = totalAmount - paidAmount;
-
-    // Update item manufacturing price if a price is given
-    if (price > 0) {
-      item.manufacturingPrice = price;
-      await item.save();
+    for (const total of totals) {
+      const name = String(total._id.supplier || '').trim();
+      const vendorKey = total._id.vendor ? String(total._id.vendor) : vendorKeyByName.get(nameKey(name));
+      const key = vendorKey && rows.has(vendorKey) ? vendorKey : `name:${nameKey(name)}`;
+      if (!rows.has(key)) {
+        rows.set(key, { vendorId: null, name: name || 'No supplier name', supplier: name, owed: 0, purchases: 0, lastPurchaseAt: null });
+      }
+      const row = rows.get(key);
+      row.owed = money(row.owed + total.owed);
+      row.purchases += total.purchases;
+      if (!row.lastPurchaseAt || total.lastPurchaseAt > row.lastPurchaseAt) row.lastPurchaseAt = total.lastPurchaseAt;
     }
+    res.json([...rows.values()]);
+  } catch (err) {
+    next(err);
+  }
+});
 
-    // Adjust stock (upsert then increment)
-    const stock = await Stock.findOneAndUpdate(
-      { organization, warehouse: warehouseId, item: resolvedItemId },
-      { $setOnInsert: { organization, warehouse: warehouseId, item: resolvedItemId, quantity: 0 } },
-      { new: true, upsert: true },
+router.get('/:id', async (req, res, next) => {
+  try {
+    const purchase = await withNames(Purchase.findOne(withTenantFilter(req, { _id: req.params.id })));
+    if (!purchase) throw notFound('Purchase not found');
+    res.json(purchase);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Finds the purchased item, creating raw materials by name the first time they are bought. */
+async function resolvePurchasedItem({ organization, category, itemId, rawMaterialName, price, session }) {
+  if (category === 'item') {
+    const item = await Item.findOne({ _id: itemId, organization }).session(session);
+    if (!item) throw notFound('Item not found');
+    if ((item.itemType || 'finished_good') !== 'finished_good') throw badRequest('Selected item must be a finished good');
+    return item;
+  }
+
+  const name = String(rawMaterialName || '').trim();
+  const existing = await Item.findOne({ organization, name }).session(session);
+  if (existing) {
+    if (existing.itemType !== 'raw_material') {
+      throw badRequest('An item with this name already exists as a finished good');
+    }
+    return existing;
+  }
+
+  const [created] = await Item.create(
+    [{ organization, name, itemType: 'raw_material', manufacturingPrice: price, sellingPrice: 0 }],
+    { session }
+  );
+  return created;
+}
+
+async function createPurchase(req, session) {
+  const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
+  const { warehouseId, itemId, rawMaterialName, supplier, vendorId, note, paymentType = 'cash' } = req.body;
+  const category = req.body.purchaseCategory === 'raw_material' ? 'raw_material' : 'item';
+  const quantity = roundQuantity(positiveNumber(req.body.quantity, 'Quantity'));
+  const price = nonNegativeNumber(req.body.unitPrice || 0, 'Price');
+
+  if (!['cash', 'credit'].includes(paymentType)) throw badRequest('Payment type must be cash or credit');
+  if (!warehouseId) throw badRequest('Select a warehouse');
+  if (category === 'item' && !itemId) throw badRequest('Select an item');
+  if (category === 'raw_material' && !String(rawMaterialName || '').trim()) throw badRequest('Enter the raw material name');
+  if (category === 'raw_material' && !vendorId) throw badRequest('Select a vendor for raw material purchases');
+
+  const warehouse = await Warehouse.findOne({ _id: warehouseId, organization }).session(session);
+  if (!warehouse) throw notFound('Warehouse not found');
+  const vendor = vendorId ? await Vendor.findOne({ _id: vendorId, organization }).session(session) : null;
+  if (vendorId && !vendor) throw notFound('Vendor not found');
+
+  const item = await resolvePurchasedItem({ organization, category, itemId, rawMaterialName, price, session });
+  if (price > 0 && item.manufacturingPrice !== price) {
+    item.manufacturingPrice = price;
+    await item.save({ session });
+  }
+
+  const totalAmount = money(quantity * price);
+  const paidAmount = paymentType === 'cash' ? totalAmount : 0;
+  const purchasedAt = dateOr(req.body.purchasedAt, new Date());
+
+  const purchase = new Purchase({
+    organization,
+    warehouse: warehouse._id,
+    item: item._id,
+    purchaseCategory: category,
+    vendor: vendor?._id,
+    quantity,
+    unitPrice: price,
+    totalAmount,
+    supplier: vendor?.name || supplier || '',
+    note: note || '',
+    paymentType,
+    paidAmount,
+    remainingAmount: money(totalAmount - paidAmount),
+    purchasedAt,
+    clientRequestId: readClientRequestId(req),
+    payments: [],
+  });
+
+  await changeStock({
+    organization,
+    warehouse: warehouse._id,
+    item: item._id,
+    itemName: item.name,
+    delta: quantity,
+    session,
+    movement: { reason: 'purchase', reference: purchase._id, note: purchase.supplier, by: actorName(req) },
+  });
+
+  if (paidAmount > 0) {
+    const ledgerEntry = await addCashEntry({
+      req,
+      session,
+      type: 'debit',
+      category: 'purchase',
+      amount: paidAmount,
+      entryDate: purchasedAt,
+      description: `Purchase of ${item.name}${paidTo(purchase)}`,
+      linkedPurchase: purchase._id,
+    });
+    purchase.payments.push({
+      amount: paidAmount,
+      paidAt: purchasedAt,
+      note: 'Full payment at purchase',
+      recordedBy: actorName(req),
+      method: readMethod(req),
+      ledgerEntry,
+    });
+  }
+
+  return purchase.save({ session });
+}
+
+// POST /api/purchases — create purchase (+ adjusts stock, + updates item mfg price)
+router.post('/', async (req, res, next) => {
+  try {
+    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
+    const { doc: purchase, created } = await createOnce(Purchase, organization, readClientRequestId(req), () =>
+      withTransaction((session) => createPurchase(req, session))
     );
-    stock.quantity = stock.quantity + qty;
-    await stock.save();
 
-    const purchaseDate = purchasedAt ? new Date(purchasedAt) : new Date();
+    if (created) {
+      await logActivity(req, 'PURCHASE_CREATE', 'Purchase', purchase._id, {
+        itemId: String(purchase.item),
+        purchaseCategory: purchase.purchaseCategory,
+        quantity: purchase.quantity,
+        paymentType: purchase.paymentType,
+        totalAmount: purchase.totalAmount,
+        supplier: purchase.supplier,
+      });
+    }
 
-    // Create purchase record
-    const purchase = await Purchase.create({
-      organization,
-      warehouse: warehouseId,
-      item: resolvedItemId,
-      purchaseCategory: category,
-      vendor: vendor?._id,
-      quantity: qty,
-      unitPrice: price,
-      totalAmount,
-      supplier: supplierName,
-      note: note || '',
-      paymentType,
-      paidAmount,
-      remainingAmount,
-      purchasedAt: purchaseDate,
-      payments:
-        paidAmount > 0
-          ? [
-              {
-                amount: paidAmount,
-                paidAt: purchaseDate,
-                note: 'Full payment at purchase',
-                recordedBy: req.auth.name || req.auth.email,
-              },
-            ]
-          : [],
-    });
-
-    await logActivity(req, 'PURCHASE_CREATE', 'Purchase', purchase._id, {
-      itemId: resolvedItemId,
-      itemName: item.name,
-      purchaseCategory: category,
-      quantity: qty,
-      paymentType,
-      totalAmount,
-      supplier: supplierName,
-      vendorId: vendor?._id,
-    });
-
-    res.status(201).json(purchase);
+    res.status(created ? 201 : 200).json(purchase);
   } catch (err) {
     next(err);
   }
 });
 
 // PUT /api/purchases/:id — edit supplier / note / date
-router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
+router.put('/:id', async (req, res, next) => {
   try {
     const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
     const { supplier, note, purchasedAt, vendorId } = req.body;
@@ -199,7 +267,7 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
     const update = {};
     if (supplier !== undefined) update.supplier = supplier;
     if (note !== undefined) update.note = note;
-    if (purchasedAt !== undefined) update.purchasedAt = new Date(purchasedAt);
+    if (purchasedAt !== undefined) update.purchasedAt = dateOr(purchasedAt);
     if (vendorId !== undefined) {
       if (vendorId) {
         const vendor = await Vendor.findOne({ _id: vendorId, organization });
@@ -212,7 +280,7 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
     }
 
     const purchase = await Purchase.findOneAndUpdate(
-      { _id: req.params.id, organization },
+      { _id: req.params.id, organization, ...ACTIVE },
       { $set: update },
       { new: true },
     )
@@ -230,101 +298,143 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   }
 });
 
-// DELETE /api/purchases/:id — void purchase and reverse stock
-router.delete('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
+/** Loads a purchase that can still be changed. */
+async function findOpenPurchase(req, session) {
+  const purchase = await Purchase.findOne(withTenantFilter(req, { _id: req.params.id }))
+    .populate('item', 'name sku')
+    .populate('warehouse', 'name')
+    .session(session);
+  if (!purchase) throw notFound('Purchase not found');
+  if (purchase.status === 'void') throw badRequest('This purchase has been cancelled');
+  return purchase;
+}
+
+const handleVoidPurchase = async (req, res, next) => {
   try {
-    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
-    const purchase = await Purchase.findOne({ _id: req.params.id, organization });
+    const purchase = await withTransaction(async (session) => {
+      const purchase = await findOpenPurchase(req, session);
 
-    if (!purchase) return res.status(404).json({ message: 'Purchase not found' });
+      await changeStock({
+        organization: purchase.organization,
+        warehouse: purchase.warehouse._id,
+        item: purchase.item._id,
+        delta: -purchase.quantity,
+        session,
+        movement: {
+          reason: 'purchase_void',
+          reference: purchase._id,
+          note: purchase.supplier,
+          by: actorName(req),
+        },
+        shortageMessage: (available) =>
+          `Cannot void this purchase: only ${available} of the ${purchase.quantity} units are still in stock.`,
+      });
+      await voidCashEntries({ req, session, ids: purchase.payments.map((payment) => payment.ledgerEntry) });
 
-    // Reverse stock
-    await Stock.findOneAndUpdate(
-      { organization, warehouse: purchase.warehouse, item: purchase.item },
-      { $inc: { quantity: -purchase.quantity } },
-    );
+      purchase.set({ status: 'void', ...voidDetails(req) });
+      return purchase.save({ session });
+    });
 
-    await logActivity(req, 'PURCHASE_DELETE', 'Purchase', purchase._id, {
+    await logActivity(req, 'PURCHASE_VOID', 'Purchase', purchase._id, {
+      itemName: itemNameOf(purchase),
       quantity: purchase.quantity,
       totalAmount: purchase.totalAmount,
     });
-
-    await purchase.deleteOne();
-
-    res.json({ message: 'Purchase voided and stock reversed' });
+    res.json({ message: 'Purchase cancelled and stock taken back', purchase });
   } catch (err) {
     next(err);
   }
-});
+};
+
+// DELETE is kept for earlier versions of the web app. Both void the purchase.
+router.post('/:id/void', handleVoidPurchase);
+router.delete('/:id', handleVoidPurchase);
 
 // POST /api/purchases/:id/payments — record a repayment on a credit purchase
-router.post('/:id/payments', requireRoles('admin', 'manager'), async (req, res, next) => {
+router.post('/:id/payments', async (req, res, next) => {
   try {
-    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
-    const { amount, note } = req.body;
+    const amount = money(positiveNumber(req.body.amount, 'Payment amount'));
+    const paidAt = dateOr(req.body.paidAt, new Date());
+    const clientRequestId = readClientRequestId(req);
 
-    const pmtAmount = Number(amount || 0);
-    if (pmtAmount <= 0) return res.status(400).json({ message: 'Amount must be greater than 0' });
+    const { purchase, created } = await withTransaction(async (session) => {
+      const purchase = await findOpenPurchase(req, session);
+      if (clientRequestId && purchase.payments.some((payment) => payment.clientRequestId === clientRequestId)) {
+        return { purchase, created: false };
+      }
+      if (purchase.paymentType !== 'credit') throw badRequest('This purchase is already paid in full');
+      if (amount > money(purchase.remainingAmount)) {
+        throw badRequest(`Payment is more than the remaining balance of ${money(purchase.remainingAmount)}`);
+      }
 
-    const purchase = await Purchase.findOne({ _id: req.params.id, organization })
-      .populate('item', 'name sku')
-      .populate('warehouse', 'name');
+      const ledgerEntry = await addCashEntry({
+        req,
+        session,
+        type: 'debit',
+        category: 'supplier payment',
+        amount,
+        entryDate: paidAt,
+        description: `Payment for ${itemNameOf(purchase)}${paidTo(purchase)}`,
+        linkedPurchase: purchase._id,
+      });
+      purchase.payments.push({
+        amount,
+        paidAt,
+        note: req.body.note || '',
+        recordedBy: actorName(req),
+        method: readMethod(req),
+        ledgerEntry,
+        clientRequestId,
+      });
+      purchase.paidAmount = money(purchase.paidAmount + amount);
+      purchase.remainingAmount = money(purchase.remainingAmount - amount);
+      await purchase.save({ session });
+      return { purchase, created: true };
+    });
 
-    if (!purchase) return res.status(404).json({ message: 'Purchase not found' });
-    if (purchase.paymentType !== 'credit') return res.status(400).json({ message: 'Only credit purchases accept payments' });
-    if (pmtAmount > purchase.remainingAmount) {
-      return res.status(400).json({ message: `Amount exceeds remaining balance of ${purchase.remainingAmount}` });
+    if (created) {
+      await logActivity(req, 'PURCHASE_PAYMENT', 'Purchase', purchase._id, {
+        amount,
+        remainingAmount: purchase.remainingAmount,
+      });
     }
-
-    purchase.payments.push({
-      amount: pmtAmount,
-      paidAt: new Date(),
-      note: note || '',
-      recordedBy: req.auth.name || req.auth.email || '',
-    });
-    purchase.paidAmount += pmtAmount;
-    purchase.remainingAmount = Math.max(0, purchase.remainingAmount - pmtAmount);
-
-    await purchase.save();
-
-    await logActivity(req, 'PURCHASE_PAYMENT', 'Purchase', purchase._id, {
-      amount: pmtAmount,
-      remainingAmount: purchase.remainingAmount,
-    });
-
     res.json(purchase);
   } catch (err) {
     next(err);
   }
 });
 
-// DELETE /api/purchases/:id/payments/:paymentId — reverse a recorded payment
-router.delete('/:id/payments/:paymentId', requireRoles('admin', 'manager'), async (req, res, next) => {
+const handleVoidPayment = async (req, res, next) => {
   try {
-    const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);
-    const purchase = await Purchase.findOne({ _id: req.params.id, organization });
+    const { purchase, amount } = await withTransaction(async (session) => {
+      const purchase = await findOpenPurchase(req, session);
+      const payment = purchase.payments.id(req.params.paymentId);
+      if (!payment) throw notFound('Payment not found');
 
-    if (!purchase) return res.status(404).json({ message: 'Purchase not found' });
+      const amount = Number(payment.amount || 0);
+      purchase.voidedPayments.push({ ...payment.toObject(), ...voidDetails(req) });
+      payment.deleteOne();
+      await voidCashEntries({ req, session, ids: [payment.ledgerEntry] });
 
-    const payment = purchase.payments.id(req.params.paymentId);
-    if (!payment) return res.status(404).json({ message: 'Payment not found' });
+      purchase.paidAmount = money(Math.max(0, purchase.paidAmount - amount));
+      purchase.remainingAmount = money(purchase.totalAmount - purchase.paidAmount);
+      // Without its payment a cash purchase is money we owe, so it must show as payable.
+      purchase.paymentType = 'credit';
+      await purchase.save({ session });
+      return { purchase, amount };
+    });
 
-    const amount = Number(payment.amount || 0);
-    purchase.paidAmount = Math.max(0, Number(purchase.paidAmount || 0) - amount);
-    purchase.remainingAmount = Number(purchase.remainingAmount || 0) + amount;
-
-    payment.deleteOne();
-    await purchase.save();
-
-    await logActivity(req, 'PURCHASE_PAYMENT_DELETE', 'Purchase', purchase._id, {
+    await logActivity(req, 'PURCHASE_PAYMENT_VOID', 'Purchase', purchase._id, {
       amount,
       remainingAmount: purchase.remainingAmount,
     });
-
-    res.json({ message: 'Payment deleted', purchase });
+    res.json({ message: 'Payment cancelled', purchase });
   } catch (err) {
     next(err);
   }
-});
+};
+
+router.post('/:id/payments/:paymentId/void', handleVoidPayment);
+router.delete('/:id/payments/:paymentId', handleVoidPayment);
 
 export default router;

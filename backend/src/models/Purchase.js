@@ -1,14 +1,17 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
+import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
+import { voidDetailFields, voidFields } from '../utils/void.js';
 
-const purchasePaymentSchema = new mongoose.Schema(
-  {
-    amount: { type: Number, required: true },
-    paidAt: { type: Date, default: Date.now },
-    note: { type: String, trim: true },
-    recordedBy: { type: String, trim: true },
-  },
-  { _id: true },
-);
+const purchasePaymentFields = {
+  amount: { type: Number, required: true },
+  paidAt: { type: Date, default: Date.now },
+  note: { type: String, trim: true },
+  recordedBy: { type: String, trim: true },
+  method: methodField,
+  ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
+  clientRequestId: clientRequestIdField,
+};
 
 const purchaseSchema = new mongoose.Schema(
   {
@@ -37,7 +40,7 @@ const purchaseSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Vendor',
     },
-    quantity: { type: Number, required: true, min: 1 },
+    quantity: { type: Number, required: true, min: 0.001 },
     unitPrice: { type: Number, default: 0, min: 0 },
     totalAmount: { type: Number, default: 0 },
     supplier: { type: String, trim: true, default: '' },
@@ -46,11 +49,16 @@ const purchaseSchema = new mongoose.Schema(
     paidAmount: { type: Number, default: 0 },
     remainingAmount: { type: Number, default: 0 },
     purchasedAt: { type: Date, default: Date.now },
-    payments: [purchasePaymentSchema],
+    payments: [purchasePaymentFields],
+    // Kept apart from `payments` so everything that adds up payments stays correct.
+    voidedPayments: [{ ...purchasePaymentFields, ...voidDetailFields }],
+    clientRequestId: clientRequestIdField,
+    ...voidFields,
   },
   { timestamps: true },
 );
 
 purchaseSchema.index({ organization: 1, purchasedAt: -1 });
+addClientRequestIdIndex(purchaseSchema);
 
 export const Purchase = mongoose.model('Purchase', purchaseSchema);

@@ -5,6 +5,7 @@ Description: Inventory management backend (Express on Lambda)
 Parameters:
   MongoDbUri:
     Type: String
+    NoEcho: true
     Description: MongoDB connection string
   JwtSecret:
     Type: String

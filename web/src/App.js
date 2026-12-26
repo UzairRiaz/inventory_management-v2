@@ -1,168 +1,147 @@
-import React from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import React, { useState } from 'react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
-import LoginChoice from './pages/auth/LoginChoice';
-import SuperAdminLogin from './pages/auth/SuperAdminLogin';
-import OrgLogin from './pages/auth/OrgLogin';
-import SuperAdminDashboard from './pages/superadmin/SuperAdminDashboard';
-import RowDetail from './pages/RowDetail';
-import OrgLayout from './components/OrgLayout';
-import Home from './pages/org/Home';
-import Inventory from './pages/org/Inventory';
-import InventoryCreate from './pages/org/InventoryCreate';
-import Sales from './pages/org/Sales';
-import SalesCreate from './pages/org/SalesCreate';
-import Payments from './pages/org/Payments';
-import PaymentsCreate from './pages/org/PaymentsCreate';
-import Customers from './pages/org/Customers';
-import CustomerAccount from './pages/org/CustomerAccount';
-import Ledger from './pages/org/Ledger';
-import LedgerCreate from './pages/org/LedgerCreate';
-import Profit from './pages/org/Profit';
-import Purchase from './pages/org/Purchase';
-import SetupHome from './pages/org/setup/SetupHome';
-import WarehouseSetup from './pages/org/setup/WarehouseSetup';
-import ItemsSetup from './pages/org/setup/ItemsSetup';
-import NotesSetup from './pages/org/setup/NotesSetup';
-import UsersSetup from './pages/org/setup/UsersSetup';
-import ActivitySetup from './pages/org/setup/ActivitySetup';
-import CustomersSetup from './pages/org/setup/CustomersSetup';
-import VendorsSetup from './pages/org/setup/VendorsSetup';
+import { ToastProvider } from './components/Feedback';
+import Layout from './components/Layout';
+import { createQueryClient } from './data';
+import AdjustStock from './pages/AdjustStock';
+import CashBook from './pages/CashBook';
+import Closing from './pages/Closing';
+import CustomerAccount, { UnsavedCustomer } from './pages/CustomerAccount';
+import Customers from './pages/Customers';
+import Home from './pages/Home';
+import ItemDetail from './pages/ItemDetail';
+import { OrganizationLogin, SuperAdminLogin } from './pages/Login';
+import Payments from './pages/Payments';
+import PurchaseDetail from './pages/PurchaseDetail';
+import NewPurchase from './pages/PurchaseForm';
+import Purchases from './pages/Purchases';
+import ReceivePayment from './pages/ReceivePayment';
+import Reports from './pages/Reports';
+import SaleDetail from './pages/SaleDetail';
+import { EditSale, NewSale } from './pages/SaleForm';
+import Sales from './pages/Sales';
+import { Account, Activity, Menu, Notes, SuperAdmin, Users, Warehouses } from './pages/Setup';
+import ShopDetails from './pages/ShopDetails';
+import Stock from './pages/Stock';
+import Suppliers, { SupplierAccount } from './pages/Suppliers';
 
-import { SkeletonList } from './components/ui';
+const homeOf = (user) => (user?.role === 'superadmin' ? '/superadmin' : '/org/home');
 
-function LoadingScreen() {
-  return (
-    <div className="main-content">
-      <div className="content-wrap">
-        <div className="section">
-          <SkeletonList rows={3} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function RequireAuth({ children }) {
-  const { token, loading } = useAuth();
-  if (loading) return <LoadingScreen />;
-  if (!token) return <Navigate to="/login" replace />;
-  return children;
-}
-
-function RequireRole({ allow, children }) {
-  const { user } = useAuth();
-  if (!user || !allow.includes(user.role)) {
-    return <Navigate to="/login" replace />;
+function RequireLogin({ superadmin, children }) {
+  const { user, sessionEnded } = useAuth();
+  const location = useLocation();
+  if (!user) {
+    // After an expired login, return to the same page.
+    const from = sessionEnded ? `${location.pathname}${location.search}` : undefined;
+    return <Navigate to={superadmin ? '/login/superadmin' : '/login'} replace state={{ from }} />;
   }
+  if ((user.role === 'superadmin') !== Boolean(superadmin)) return <Navigate to={homeOf(user)} replace />;
   return children;
 }
 
-function TopBar() {
-  const { user, token, signOut } = useAuth();
-
-  return (
-    <header className="top-bar">
-      <div className="brand">Inventory Management</div>
-      {token ? (
-        <div className="actions-row">
-          <div className="top-bar-user-meta">{user?.name || 'User'}</div>
-          <button className="btn ghost top-bar-logout" onClick={signOut}>Logout</button>
-        </div>
-      ) : null}
-    </header>
-  );
+function LoginOnly({ children }) {
+  const { user } = useAuth();
+  const location = useLocation();
+  return user ? <Navigate to={location.state?.from || homeOf(user)} replace /> : children;
 }
+
+/** Pages that staff cannot use. The API refuses them too. */
+function ManagerOnly({ children }) {
+  const { canManage } = useAuth();
+  return canManage ? children : <Navigate to="/org/home" replace />;
+}
+
+function AdminOnly({ children }) {
+  const { isAdmin } = useAuth();
+  return isAdmin ? children : <Navigate to="/org/home" replace />;
+}
+
+const manager = (page) => <ManagerOnly>{page}</ManagerOnly>;
+
+/** Addresses used by earlier versions, which people may have saved. */
+const OLD_ADDRESSES = {
+  inventory: 'stock',
+  'inventory/new': 'stock/adjust',
+  purchase: 'purchases',
+  ledger: 'cashbook',
+  'ledger/new': 'cashbook',
+  'customer-sales': 'customers',
+  setup: 'menu',
+  'setup/sales': 'sales',
+  'setup/sales/new': 'sales/new',
+  'setup/payments': 'payments',
+  'setup/payments/new': 'payments/new',
+  'setup/warehouses': 'warehouses',
+  'setup/items': 'stock',
+  'setup/notes': 'notes',
+  'setup/users': 'users',
+  'setup/customers': 'customers',
+  'setup/vendors': 'suppliers',
+  'setup/profit': 'reports',
+  'setup/activity': 'activity',
+};
 
 function AppRoutes() {
-  const { token, user, loading } = useAuth();
-
-  if (loading) {
-    return <LoadingScreen />;
-  }
-
+  const { user } = useAuth();
   return (
     <Routes>
-      <Route path="/" element={token ? <Navigate to={user?.role === 'superadmin' ? '/superadmin' : '/org/home'} replace /> : <Navigate to="/login" replace />} />
-      <Route path="/login" element={<LoginChoice />} />
-      <Route path="/login/superadmin" element={<SuperAdminLogin />} />
-      <Route path="/login/org" element={<OrgLogin />} />
+      <Route path="/login" element={<LoginOnly><OrganizationLogin /></LoginOnly>} />
+      <Route path="/login/org" element={<Navigate to="/login" replace />} />
+      <Route path="/login/superadmin" element={<LoginOnly><SuperAdminLogin /></LoginOnly>} />
+      <Route path="/superadmin" element={<RequireLogin superadmin><SuperAdmin /></RequireLogin>} />
 
-      <Route
-        path="/superadmin"
-        element={
-          <RequireAuth>
-            <RequireRole allow={['superadmin']}>
-              <SuperAdminDashboard />
-            </RequireRole>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/org"
-        element={
-          <RequireAuth>
-            <RequireRole allow={['admin', 'manager', 'staff']}>
-              <OrgLayout />
-            </RequireRole>
-          </RequireAuth>
-        }
-      >
+      <Route path="/org" element={<RequireLogin><Layout /></RequireLogin>}>
         <Route path="home" element={<Home />} />
-        <Route path="inventory" element={<Inventory />} />
-        <Route path="inventory/new" element={<InventoryCreate />} />
+        <Route path="menu" element={<Menu />} />
+        <Route path="sales" element={<Sales />} />
+        <Route path="sales/new" element={<NewSale />} />
+        <Route path="sales/:id" element={<SaleDetail />} />
+        <Route path="sales/:id/edit" element={manager(<EditSale />)} />
         <Route path="customers" element={<Customers />} />
-        <Route path="customers/:customerId" element={<CustomerAccount />} />
-        <Route path="setup/sales" element={<Sales />} />
-        <Route path="setup/sales/new" element={<SalesCreate />} />
-        <Route path="setup/payments" element={<Payments />} />
-        <Route path="setup/payments/new" element={<PaymentsCreate />} />
-        <Route path="sales" element={<Navigate to="/org/setup/sales" replace />} />
-        <Route path="sales/new" element={<Navigate to="/org/setup/sales/new" replace />} />
-        <Route path="payments" element={<Navigate to="/org/setup/payments" replace />} />
-        <Route path="payments/new" element={<Navigate to="/org/setup/payments/new" replace />} />
-        <Route path="customer-sales" element={<Navigate to="/org/customers" replace />} />
-        <Route path="ledger" element={<Ledger />} />
-        <Route path="ledger/new" element={<LedgerCreate />} />
-        <Route path="purchase" element={<Purchase />} />
-        <Route path="setup" element={<SetupHome />} />
-        <Route path="setup/warehouses" element={<WarehouseSetup />} />
-        <Route path="setup/items" element={<ItemsSetup />} />
-        <Route path="setup/notes" element={<NotesSetup />} />
-        <Route path="setup/users" element={<UsersSetup />} />
-        <Route path="setup/customers" element={<CustomersSetup />} />
-        <Route path="setup/vendors" element={<VendorsSetup />} />
-        <Route path="setup/profit" element={<Profit />} />
-        <Route path="setup/activity" element={<ActivitySetup />} />
-        <Route path="detail" element={<RowDetail />} />
+        <Route path="customers/unsaved" element={<UnsavedCustomer />} />
+        <Route path="customers/:id" element={<CustomerAccount />} />
+        <Route path="payments" element={<Payments />} />
+        <Route path="payments/new" element={<ReceivePayment />} />
+        <Route path="stock" element={<Stock />} />
+        <Route path="stock/adjust" element={<AdjustStock />} />
+        <Route path="stock/:id" element={<ItemDetail />} />
+        <Route path="purchases" element={manager(<Purchases />)} />
+        <Route path="purchases/new" element={manager(<NewPurchase />)} />
+        <Route path="purchases/:id" element={manager(<PurchaseDetail />)} />
+        <Route path="suppliers" element={manager(<Suppliers />)} />
+        <Route path="suppliers/account" element={manager(<SupplierAccount />)} />
+        <Route path="cashbook" element={manager(<CashBook />)} />
+        <Route path="closing" element={manager(<Closing />)} />
+        <Route path="shop" element={<AdminOnly><ShopDetails /></AdminOnly>} />
+        <Route path="reports" element={manager(<Reports />)} />
+        <Route path="notes" element={<Notes />} />
+        <Route path="warehouses" element={<Warehouses />} />
+        <Route path="users" element={manager(<Users />)} />
+        <Route path="activity" element={manager(<Activity />)} />
+        <Route path="account" element={<Account />} />
+        {Object.entries(OLD_ADDRESSES).map(([from, to]) => (
+          <Route key={from} path={from} element={<Navigate to={`/org/${to}`} replace />} />
+        ))}
       </Route>
 
-      <Route
-        path="/detail"
-        element={
-          <RequireAuth>
-            <RowDetail />
-          </RequireAuth>
-        }
-      />
-
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to={user ? homeOf(user) : '/login'} replace />} />
     </Routes>
   );
 }
 
 export default function App() {
+  const [queryClient] = useState(createQueryClient);
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <div className="app-shell">
-          <TopBar />
-          <main className="main-content">
+    <QueryClientProvider client={queryClient}>
+      <AuthProvider>
+        <ToastProvider>
+          <BrowserRouter>
             <AppRoutes />
-          </main>
-        </div>
-      </BrowserRouter>
-    </AuthProvider>
+          </BrowserRouter>
+        </ToastProvider>
+      </AuthProvider>
+    </QueryClientProvider>
   );
 }

@@ -18,6 +18,8 @@ const itemSchema = new mongoose.Schema(
     },
     manufacturingPrice: { type: Number, required: true, min: 0 },
     sellingPrice: { type: Number, required: true, min: 0 },
+    // Warn when total stock is at or below this. Empty means no warning.
+    reorderLevel: { type: Number, min: 0 },
   },
   { timestamps: true }
 );

@@ -4,6 +4,7 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Note } from '../models/Note.js';
 import { logActivity } from '../utils/activity.js';
+import { sendList } from '../utils/paging.js';
 
 const router = Router();
 
@@ -12,8 +13,7 @@ router.use(requireTenant);
 
 router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
-    const notes = await Note.find(withTenantFilter(req)).sort({ noteDate: -1 });
-    res.json(notes);
+    await sendList(req, res, Note.find(withTenantFilter(req)).sort({ noteDate: -1, _id: -1 }));
   } catch (error) {
     next(error);
   }

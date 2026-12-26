@@ -1,9 +1,10 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
-import bcrypt from 'bcryptjs';
 import { requireAuth, requireSuperadmin } from '../middleware/auth.js';
 import { Organization } from '../models/Organization.js';
 import { User } from '../models/User.js';
+import { hashPassword } from '../utils/passwords.js';
+import { withTransaction } from '../utils/transaction.js';
 
 const router = Router();
 
@@ -35,7 +36,7 @@ router.post('/admins', async (req, res, next) => {
       return res.status(404).json({ message: 'Organization not found' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const passwordHash = await hashPassword(password);
 
     const admin = await User.create({
       organization: new mongoose.Types.ObjectId(organizationId),
@@ -61,22 +62,26 @@ router.post('/organizations/with-admin', async (req, res, next) => {
       });
     }
 
-    const organization = await Organization.create({
-      name: organizationName,
-      code: String(organizationCode || organizationName).trim().replace(/\s+/g, '_').toUpperCase(),
+    const passwordHash = await hashPassword(adminPassword);
+
+    const result = await withTransaction(async (session) => {
+      const [organization] = await Organization.create(
+        [
+          {
+            name: organizationName,
+            code: String(organizationCode || organizationName).trim().replace(/\s+/g, '_').toUpperCase(),
+          },
+        ],
+        { session }
+      );
+      const [admin] = await User.create(
+        [{ organization: organization._id, name: adminName, email: adminEmail, passwordHash, role: 'admin' }],
+        { session }
+      );
+      return { organization, admin };
     });
 
-    const passwordHash = await bcrypt.hash(adminPassword, 10);
-
-    const admin = await User.create({
-      organization: organization._id,
-      name: adminName,
-      email: adminEmail,
-      passwordHash,
-      role: 'admin',
-    });
-
-    res.status(201).json({ organization, admin });
+    res.status(201).json(result);
   } catch (error) {
     next(error);
   }

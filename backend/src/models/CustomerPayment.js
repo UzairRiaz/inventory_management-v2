@@ -1,4 +1,7 @@
 import mongoose from 'mongoose';
+import { methodField } from '../utils/method.js';
+import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
+import { voidFields } from '../utils/void.js';
 
 const customerPaymentSchema = new mongoose.Schema(
   {
@@ -21,11 +24,17 @@ const customerPaymentSchema = new mongoose.Schema(
     receivedBy: { type: String, trim: true },
     openingBalanceBefore: { type: Number, required: true, min: 0 },
     openingBalanceAfter: { type: Number, required: true, min: 0 },
+    method: methodField,
+    fromAdvance: { type: Boolean },
     ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
+    receipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
+    clientRequestId: clientRequestIdField,
+    ...voidFields,
   },
   { timestamps: true }
 );
 
 customerPaymentSchema.index({ organization: 1, paidAt: -1 });
+addClientRequestIdIndex(customerPaymentSchema);
 
 export const CustomerPayment = mongoose.model('CustomerPayment', customerPaymentSchema);

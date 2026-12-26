@@ -9,7 +9,7 @@ profile = "personal"
 confirm_changeset = true
 capabilities = "CAPABILITY_IAM"
 disable_rollback = true
-parameter_overrides = "MongoDbUri=\"mongodb+srv://uzairriazpk_db_user:WbXwWxvoLqtfphxK@cluster0.mtzsv6o.mongodb.net/inventory_management_prod\" JwtExpiresIn=\"7d\" SuperadminEmail=\"superadmin@pakas.com\" SuperadminName=\"Super Admin\" ClientOrigin=\"*\""
+parameter_overrides = "JwtExpiresIn=\"7d\" SuperadminEmail=\"superadmin@pakas.com\" SuperadminName=\"Super Admin\" ClientOrigin=\"*\""
 image_repositories = []
 
 [default.global.parameters]

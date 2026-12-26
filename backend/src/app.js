@@ -36,6 +36,10 @@ export async function getApp() {
   app.use('/api', apiRoutes);
 
   app.use((error, _req, res, _next) => {
+    if (error?.name === 'HttpError') {
+      return res.status(error.status).json({ message: error.message });
+    }
+
     if (error?.name === 'ValidationError') {
       return res.status(400).json({ message: error.message });
     }
@@ -43,14 +47,15 @@ export async function getApp() {
     if (error?.code === 11000) {
       return res
         .status(409)
-        .json({ message: 'Duplicate value for unique field in tenant scope' });
+        .json({ message: 'A record with this name or email already exists' });
     }
 
     if (error?.name === 'CastError') {
       return res.status(400).json({ message: 'Invalid identifier provided' });
     }
 
-    return res.status(500).json({ message: error.message || 'Internal Server Error' });
+    console.error(error);
+    return res.status(500).json({ message: 'Something went wrong. Please try again.' });
   });
 
   await connectDB(process.env.MONGODB_URI);

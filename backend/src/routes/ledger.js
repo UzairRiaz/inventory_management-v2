@@ -5,104 +5,156 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
+import { badRequest, notFound } from '../utils/errors.js';
+import { findAutomaticEntries } from '../utils/ledger.js';
+import { METHODS, readMethod } from '../utils/method.js';
+import { createOnce, readClientRequestId } from '../utils/once.js';
+import { containsText, readPaging } from '../utils/paging.js';
+import { dateOr, dateRange, money, positiveNumber } from '../utils/values.js';
+import { ACTIVE, voidDetails } from '../utils/void.js';
 
 const router = Router();
 
 router.use(requireAuth);
 router.use(requireTenant);
+router.use(requireRoles('admin', 'manager'));
 
-router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
+function listFilter(req) {
+  const { q, type, filter, method } = req.query;
+  const entryDate = dateRange(req.query);
+  const text = containsText(q);
+  return withTenantFilter(req, {
+    ...(filter === 'void' ? { status: 'void' } : ACTIVE),
+    ...(entryDate && { entryDate }),
+    ...(['credit', 'debit'].includes(type) && { type }),
+    ...(METHODS.includes(method) && { method }),
+    ...(method === 'none' && { method: null }),
+    ...(text && { $or: [{ description: text }, { category: text }] }),
+  });
+}
+
+// GET /api/ledger?from&to&q&type=credit|debit&method=cash|bank|wallet|none&filter=void&limit&page
+// `automatic` rows come from a sale, payment or purchase and cannot be changed here.
+router.get('/', async (req, res, next) => {
   try {
-    const query = withTenantFilter(req);
-    if (req.query.from || req.query.to) {
-      query.entryDate = {};
-      if (req.query.from) query.entryDate.$gte = new Date(req.query.from);
-      if (req.query.to) query.entryDate.$lte = new Date(req.query.to);
-    }
-
-    const entries = await LedgerEntry.find(query)
+    const paging = readPaging(req.query);
+    const query = LedgerEntry.find(listFilter(req))
       .populate('createdBy', 'name email role')
       .populate('item', 'name sku sellingPrice manufacturingPrice')
-      .sort({ entryDate: -1 });
-    res.json(entries);
+      .sort({ entryDate: -1, _id: -1 })
+      .lean();
+    if (paging) query.skip(paging.skip).limit(paging.limit + 1);
+
+    const found = await query;
+    const rows = paging ? found.slice(0, paging.limit) : found;
+    const automatic = await findAutomaticEntries(req.tenant.organizationId, rows);
+    const entries = rows.map((row) => ({ ...row, automatic: automatic.has(String(row._id)) }));
+
+    res.json(paging ? { items: entries, page: paging.page, hasMore: found.length > paging.limit } : entries);
   } catch (error) {
     next(error);
   }
 });
 
-router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
+// GET /api/ledger/profit/summary?from&to — money in, money out and the difference, also per way of payment
+router.get('/profit/summary', async (req, res, next) => {
   try {
+    const amountOf = (type) => ({ $sum: { $cond: [{ $eq: ['$type', type] }, '$amount', 0] } });
+    const groups = await LedgerEntry.aggregate([
+      { $match: listFilter(req) },
+      { $group: { _id: { $ifNull: ['$method', 'none'] }, in: amountOf('credit'), out: amountOf('debit'), entries: { $sum: 1 } } },
+    ]);
+    const total = (key) => money(groups.reduce((sum, group) => sum + group[key], 0));
+
+    res.json({
+      creditTotal: total('in'),
+      debitTotal: total('out'),
+      totalEntries: total('entries'),
+      profit: money(total('in') - total('out')),
+      methods: [...METHODS, 'none']
+        .map((method) => groups.find((group) => group._id === method))
+        .filter(Boolean)
+        .map((group) => ({ method: group._id, in: money(group.in), out: money(group.out) })),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+router.post('/', async (req, res, next) => {
+  try {
+    const { type, itemId, linkedSale, category } = req.body;
+    if (!['credit', 'debit'].includes(type)) throw badRequest('Choose money in or money out');
+
     const payload = {
       organization: new mongoose.Types.ObjectId(req.tenant.organizationId),
       createdBy: new mongoose.Types.ObjectId(req.auth.sub),
-      entryDate: req.body.entryDate ? new Date(req.body.entryDate) : new Date(),
-      description: req.body.description,
-      amount: Number(req.body.amount || 0),
-      type: req.body.type,
-      linkedSale: req.body.linkedSale || undefined,
+      entryDate: dateOr(req.body.entryDate, new Date()),
+      description: String(req.body.description || '').trim(),
+      amount: req.body.amount,
+      type,
+      category: category || undefined,
+      linkedSale: linkedSale || undefined,
+      source: 'manual',
+      method: readMethod(req),
+      clientRequestId: readClientRequestId(req),
     };
 
-    if (req.body.itemId) {
-      const item = await Item.findOne({
-        _id: req.body.itemId,
-        organization: req.tenant.organizationId,
-      });
-
-      if (!item) {
-        return res.status(404).json({ message: 'Item not found for organization' });
-      }
-
-      const quantity = Number(req.body.quantity || 1);
-      const unitPrice = Number(req.body.unitPrice ?? item.sellingPrice ?? 0);
-      const calculatedAmount = Number(req.body.amount || quantity * unitPrice);
-
+    if (itemId) {
+      const item = await Item.findOne(withTenantFilter(req, { _id: itemId }));
+      if (!item) throw notFound('Item not found');
       payload.item = item._id;
-      payload.quantity = quantity;
-      payload.unitPrice = unitPrice;
-      payload.amount = calculatedAmount;
-
-      if (!payload.description) {
-        payload.description = `Ledger entry for item ${item.name}`;
-      }
+      payload.quantity = Number(req.body.quantity || 1);
+      payload.unitPrice = Number(req.body.unitPrice ?? item.sellingPrice ?? 0);
+      payload.amount = payload.amount || payload.quantity * payload.unitPrice;
+      payload.description = payload.description || `Ledger entry for item ${item.name}`;
     }
 
-    if (!payload.description || !payload.type) {
-      return res.status(400).json({ message: 'description and type are required' });
+    payload.amount = money(positiveNumber(payload.amount, 'Amount'));
+    payload.description = payload.description || payload.category;
+    if (!payload.description) throw badRequest('Enter a description');
+
+    const { doc: entry, created } = await createOnce(
+      LedgerEntry,
+      payload.organization,
+      payload.clientRequestId,
+      () => LedgerEntry.create(payload)
+    );
+
+    if (created) {
+      await logActivity(req, 'LEDGER_CREATE', 'LedgerEntry', entry._id, { amount: entry.amount, type: entry.type });
     }
-
-    const entry = await LedgerEntry.create({
-      ...payload,
-    });
-
-    await logActivity(req, 'LEDGER_CREATE', 'LedgerEntry', entry._id, {
-      amount: entry.amount,
-      type: entry.type,
-    });
-
-    res.status(201).json(entry);
+    res.status(created ? 201 : 200).json(entry);
   } catch (error) {
     next(error);
   }
 });
 
-router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
-  try {
-    const entry = await LedgerEntry.findOneAndUpdate(
-      withTenantFilter(req, { _id: req.params.id }),
-      {
-        $set: {
-          entryDate: req.body.entryDate ? new Date(req.body.entryDate) : undefined,
-          description: req.body.description,
-          amount: req.body.amount !== undefined ? Number(req.body.amount) : undefined,
-          type: req.body.type,
-        },
-      },
-      { new: true }
-    );
+/** Loads an entry that was typed in by hand. The others follow the record they came from. */
+async function findManualEntry(req) {
+  const entry = await LedgerEntry.findOne(withTenantFilter(req, { _id: req.params.id }));
+  if (!entry) throw notFound('Cash book entry not found');
+  if (entry.status === 'void') throw badRequest('This entry has been cancelled');
+  const automatic = await findAutomaticEntries(req.tenant.organizationId, [entry]);
+  if (automatic.size > 0) {
+    throw badRequest('This entry comes from a sale, payment or purchase. Change or cancel that record instead.');
+  }
+  return entry;
+}
 
-    if (!entry) {
-      return res.status(404).json({ message: 'Ledger entry not found' });
-    }
+router.put('/:id', async (req, res, next) => {
+  try {
+    const { description, amount, type, category, entryDate, method } = req.body;
+    const entry = await findManualEntry(req);
+    entry.set({
+      entryDate: dateOr(entryDate, entry.entryDate),
+      ...(description !== undefined && { description }),
+      ...(amount !== undefined && { amount: money(positiveNumber(amount, 'Amount')) }),
+      ...(type !== undefined && { type }),
+      ...(category !== undefined && { category }),
+      ...(method !== undefined && { method: readMethod(req) }),
+    });
+    await entry.save();
 
     await logActivity(req, 'LEDGER_UPDATE', 'LedgerEntry', entry._id);
     res.json(entry);
@@ -111,65 +163,21 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   }
 });
 
-router.delete('/:id', requireRoles('admin'), async (req, res, next) => {
+const handleVoid = async (req, res, next) => {
   try {
-    const entry = await LedgerEntry.findOneAndDelete(withTenantFilter(req, { _id: req.params.id }));
+    const entry = await findManualEntry(req);
+    entry.set({ status: 'void', ...voidDetails(req) });
+    await entry.save();
 
-    if (!entry) {
-      return res.status(404).json({ message: 'Ledger entry not found' });
-    }
-
-    await logActivity(req, 'LEDGER_DELETE', 'LedgerEntry', entry._id);
-    res.json({ message: 'Ledger entry deleted' });
+    await logActivity(req, 'LEDGER_VOID', 'LedgerEntry', entry._id, { amount: entry.amount, type: entry.type });
+    res.json({ message: 'Entry cancelled', entry });
   } catch (error) {
     next(error);
   }
-});
+};
 
-router.get('/profit/summary', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
-  try {
-    const match = withTenantFilter(req, {
-      type: { $in: ['credit', 'debit'] },
-    });
-
-    if (req.query.from || req.query.to) {
-      match.entryDate = {};
-      if (req.query.from) {
-        match.entryDate.$gte = new Date(req.query.from);
-      }
-      if (req.query.to) {
-        match.entryDate.$lte = new Date(req.query.to);
-      }
-    }
-
-    const result = await LedgerEntry.aggregate([
-      { $match: match },
-      {
-        $group: {
-          _id: null,
-          creditTotal: {
-            $sum: {
-              $cond: [{ $eq: ['$type', 'credit'] }, '$amount', 0],
-            },
-          },
-          debitTotal: {
-            $sum: {
-              $cond: [{ $eq: ['$type', 'debit'] }, '$amount', 0],
-            },
-          },
-          totalEntries: { $sum: 1 },
-        },
-      },
-    ]);
-
-    const summary = result[0] || { creditTotal: 0, debitTotal: 0, totalEntries: 0 };
-    res.json({
-      ...summary,
-      profit: summary.creditTotal - summary.debitTotal,
-    });
-  } catch (error) {
-    next(error);
-  }
-});
+// DELETE is kept for earlier versions of the web app. Both void the entry.
+router.post('/:id/void', requireRoles('admin'), handleVoid);
+router.delete('/:id', requireRoles('admin'), handleVoid);
 
 export default router;
