@@ -41,6 +41,7 @@ export function menuFor({ canManage, isAdmin }) {
         { to: '/org/warehouses', label: 'Warehouses', icon: 'warehouse' },
         canManage && { to: '/org/users', label: 'Users', icon: 'customers' },
         canManage && { to: '/org/activity', label: 'Activity', icon: 'history' },
+        canManage && { to: '/org/deleted', label: 'Deleted', icon: 'trash' },
         { to: '/org/account', label: 'My account', icon: 'user' },
       ],
     },

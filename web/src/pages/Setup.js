@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, ErrorNote, Loaded, LoadMore, useToast } from '../components/Feedback';
 import { Choice, Field, MoneyInput, PasswordInput, SelectInput, TextInput } from '../components/Form';
 import { Icon } from '../components/Icon';
 import { menuFor, Page } from '../components/Layout';
 import { Badge, DayList, Facts, List, Row } from '../components/List';
-import { FormSheet, Sheet } from '../components/Sheet';
+import { DeleteSheet, FormSheet, Sheet } from '../components/Sheet';
 import { useGet, usePages, useSave } from '../data';
 import { formatDate, formatTime } from '../utils/dates';
 import { capitalize, formatMoney } from '../utils/format';
@@ -52,16 +52,38 @@ function WarehouseSheet({ onClose }) {
   );
 }
 
+/** `only` means it is the shop's only warehouse, which cannot be deleted. */
+function WarehouseActions({ warehouse, only, onClose }) {
+  const [deleting, setDeleting] = useState(false);
+  return (
+    <Sheet title={warehouse.name} onClose={onClose}>
+      <Facts items={[['Location', warehouse.location || 'Not set']]} />
+      <Link className="btn primary block" to={`/org/stock?show=${only ? 'all' : warehouse._id}`} replace>See stock</Link>
+      {only ? null : <button type="button" className="btn danger-text block" onClick={() => setDeleting(true)}>Delete warehouse</button>}
+      {deleting ? <DeleteSheet kind="warehouse" record={warehouse} onClose={() => setDeleting(false)} onDone={onClose} /> : null}
+    </Sheet>
+  );
+}
+
 export function Warehouses() {
   const { canManage } = useAuth();
   const query = useGet('/warehouses');
   const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState(null);
   return (
     <Page title="Warehouses" back="/org/menu" action={canManage && addButton('Add warehouse', () => setAdding(true))}>
       <Loaded query={query}>
         {(rows) =>
           rows.length === 0 ? <Empty title="No warehouses yet">Add the shop or godown where you keep stock.</Empty> : (
-            <List>{rows.map((row) => <Row key={row._id} to={`/org/stock?show=${rows.length > 1 ? row._id : 'all'}`} title={row.name} sub={row.location} />)}</List>
+            <>
+              <List>
+                {rows.map((row) => {
+                  const link = canManage ? { onClick: () => setOpen(row) } : { to: `/org/stock?show=${rows.length > 1 ? row._id : 'all'}` };
+                  return <Row key={row._id} {...link} title={row.name} sub={row.location} />;
+                })}
+              </List>
+              {open ? <WarehouseActions warehouse={open} only={rows.length === 1} onClose={() => setOpen(null)} /> : null}
+            </>
           )
         }
       </Loaded>
@@ -230,6 +252,14 @@ const ACTIONS = {
   LEDGER_VOID: 'Cancelled a cash book entry',
   CASH_CLOSING: 'Closed the day',
   SHOP_UPDATE: 'Changed the shop details',
+  ITEM_DELETE: 'Deleted an item',
+  ITEM_RESTORE: 'Brought back an item',
+  CUSTOMER_DELETE: 'Deleted a customer',
+  CUSTOMER_RESTORE: 'Brought back a customer',
+  VENDOR_DELETE: 'Deleted a supplier',
+  VENDOR_RESTORE: 'Brought back a supplier',
+  WAREHOUSE_DELETE: 'Deleted a warehouse',
+  WAREHOUSE_RESTORE: 'Brought back a warehouse',
 };
 
 /** SOME_NEW_ACTION becomes "Some new action". */

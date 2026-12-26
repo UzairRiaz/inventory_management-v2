@@ -2,8 +2,9 @@ import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, Loaded, LoadMore } from '../components/Feedback';
-import { Page } from '../components/Layout';
+import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
+import { DeleteSheet } from '../components/Sheet';
 import { usePages } from '../data';
 import { useStock } from '../stock';
 import { formatDateTime } from '../utils/dates';
@@ -60,14 +61,20 @@ export default function ItemDetail() {
   const { id } = useParams();
   const { canManage } = useAuth();
   const stock = useStock();
-  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(null);
+  const goBack = useGoBack('/org/stock');
   const item = stock.data?.byId.get(id);
 
   return (
     <Page title={item?.name || 'Item'} back="/org/stock">
       <Loaded query={stock}>
         {({ warehouses }) =>
-          !item ? <Empty title="This item was not found" /> : (
+          !item ? (
+            <Empty
+              title="This item is not in your list"
+              action={canManage ? <Link className="btn" to="/org/deleted?show=item">See deleted items</Link> : null}
+            />
+          ) : (
             <>
               <div className="figures">
                 <div><span>In stock</span><strong className={item.isLow ? 'warn-text' : ''}>{formatNumber(item.quantity)}{item.isLow ? ' (low)' : ''}</strong></div>
@@ -76,7 +83,7 @@ export default function ItemDetail() {
               </div>
               <div className="actions">
                 <Link className="btn primary" to={`/org/stock/adjust?item=${id}`}>{canManage ? 'Adjust stock' : 'Request change'}</Link>
-                {canManage ? <button type="button" className="btn" onClick={() => setEditing(true)}>Edit item</button> : null}
+                {canManage ? <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit item</button> : null}
               </div>
               <Facts
                 items={[
@@ -86,8 +93,10 @@ export default function ItemDetail() {
                   ['Tags', item.tags?.join(', ')],
                 ]}
               />
+              {canManage ? <button type="button" className="btn danger-text" onClick={() => setOpen('delete')}>Delete item</button> : null}
               <History itemId={id} />
-              {editing ? <ItemSheet item={item} onClose={() => setEditing(false)} /> : null}
+              {open === 'edit' ? <ItemSheet item={item} onClose={() => setOpen(null)} /> : null}
+              {open === 'delete' ? <DeleteSheet kind="item" record={item} onClose={() => setOpen(null)} onDone={goBack} /> : null}
             </>
           )
         }

@@ -13,7 +13,8 @@ const EVERYONE = [
   ['download', 'PDF bills', 'Open any sale and tap Download bill.'],
 ];
 const MANAGERS = [
-  ['close', 'Delete is now Cancel', 'A cancelled record stays visible, but no longer counts in any total.'],
+  ['close', 'Delete is now Cancel', 'A cancelled sale, payment or purchase stays visible, but no longer counts in any total.'],
+  ['trash', 'Remove what you do not need', 'Delete old items, customers, suppliers and warehouses. Bring them back from Menu → Deleted.'],
   ['book', 'Cash book totals may look different', 'Purchases, supplier payments and part payments were missing before. Older ones are being added too.'],
 ];
 const STAFF = [['stock', 'Stock changes need approval', 'Send a request, and a manager approves it. Cost prices are now only for managers.']];

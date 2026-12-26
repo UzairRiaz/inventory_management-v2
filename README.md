@@ -9,6 +9,7 @@ Stock, sales, customer balances and a cash book for many shops, built for phones
 ## How it works
 
 - **Cancel, never delete.** Sales, purchases, payments and cash book entries are marked `void`. They stay in the database but leave every total.
+- **Delete only hides.** Items, customers, suppliers and warehouses get a `deletedAt` date, leave the lists and can be brought back from Menu → Deleted (`/api/deleted`). Deleting is refused while stock or a balance is left, and a record that gets stock or a balance again comes back by itself.
 - **Customer payments** clear the oldest balance first, and the split can be changed. Money above what is owed is kept as an advance, which the next credit sale uses. Using an advance adds nothing to the cash book, because the money was recorded when it arrived.
 - **Discount** is taken off the whole sale. `sellingTotal` is the amount after it.
 - **Way of payment** is `cash`, `bank` or `wallet` (Easypaisa or JazzCash). Older records have none.

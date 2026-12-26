@@ -10,6 +10,7 @@ import CashBook from './pages/CashBook';
 import Closing from './pages/Closing';
 import CustomerAccount, { UnsavedCustomer } from './pages/CustomerAccount';
 import Customers from './pages/Customers';
+import Deleted from './pages/Deleted';
 import Home from './pages/Home';
 import ItemDetail from './pages/ItemDetail';
 import { OrganizationLogin, SuperAdminLogin } from './pages/Login';
@@ -120,6 +121,7 @@ function AppRoutes() {
         <Route path="warehouses" element={<Warehouses />} />
         <Route path="users" element={manager(<Users />)} />
         <Route path="activity" element={manager(<Activity />)} />
+        <Route path="deleted" element={manager(<Deleted />)} />
         <Route path="account" element={<Account />} />
         {Object.entries(OLD_ADDRESSES).map(([from, to]) => (
           <Route key={from} path={from} element={<Navigate to={`/org/${to}`} replace />} />
