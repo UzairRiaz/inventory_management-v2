@@ -17,6 +17,7 @@ import receiptRoutes from './receipts.js';
 import closingRoutes from './closings.js';
 import shopRoutes from './shop.js';
 import dashboardRoutes from './dashboard.js';
+import deletedRoutes from './deleted.js';
 
 const router = Router();
 
@@ -38,5 +39,6 @@ router.use('/receipts', receiptRoutes);
 router.use('/closings', closingRoutes);
 router.use('/shop', shopRoutes);
 router.use('/dashboard', dashboardRoutes);
+router.use('/deleted', deletedRoutes);
 
 export default router;

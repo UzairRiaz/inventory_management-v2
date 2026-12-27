@@ -5,9 +5,9 @@ import { useAuth } from '../auth/AuthContext';
 import { Empty, Loaded, LoadMore } from '../components/Feedback';
 import { Field, SearchBox, TextInput } from '../components/Form';
 import { Icon } from '../components/Icon';
-import { Page } from '../components/Layout';
+import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
-import { FormSheet, Sheet } from '../components/Sheet';
+import { DeleteSheet, FormSheet, Sheet } from '../components/Sheet';
 import { useGet, usePages, useSave } from '../data';
 import { formatDate } from '../utils/dates';
 import { formatMoney, matches, plural, sameText } from '../utils/format';
@@ -127,8 +127,9 @@ export default function Suppliers() {
 
 export function SupplierAccount() {
   const navigate = useNavigate();
+  const goBack = useGoBack('/org/suppliers');
   const [params] = useSearchParams();
-  const [editing, setEditing] = useState(false);
+  const [open, setOpen] = useState(null);
   const id = params.get('id');
   const name = params.get('name') || '';
   const suppliers = useGet('/purchases/suppliers');
@@ -151,7 +152,12 @@ export function SupplierAccount() {
               {supplier.phone || supplier.vendorId ? (
                 <div className="actions">
                   {supplier.phone ? <a className="btn small" href={`tel:${supplier.phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={18} />Call</a> : null}
-                  {supplier.vendorId ? <button type="button" className="btn small" onClick={() => setEditing(true)}><Icon name="edit" size={18} />Edit</button> : null}
+                  {supplier.vendorId ? (
+                    <>
+                      <button type="button" className="btn small" onClick={() => setOpen('edit')}><Icon name="edit" size={18} />Edit</button>
+                      <button type="button" className="btn small danger-text" onClick={() => setOpen('delete')}><Icon name="trash" size={18} />Delete</button>
+                    </>
+                  ) : null}
                 </div>
               ) : null}
               {supplier.address || supplier.email ? <Facts items={[['Address', supplier.address], ['Email', supplier.email]]} /> : null}
@@ -167,10 +173,13 @@ export function SupplierAccount() {
         }
       </Loaded>
       <LoadMore query={purchases} />
-      {editing ? (
+      {open === 'delete' ? (
+        <DeleteSheet kind="supplier" record={{ _id: supplier.vendorId, name: supplier.name }} onClose={() => setOpen(null)} onDone={goBack} />
+      ) : null}
+      {open === 'edit' ? (
         <SupplierSheet
           supplier={supplier}
-          onClose={() => setEditing(false)}
+          onClose={() => setOpen(null)}
           onSaved={(saved) => navigate(withParams('/org/suppliers/account', { id: saved.vendorId, name: saved.name }), { replace: true })}
         />
       ) : null}

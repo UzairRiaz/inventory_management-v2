@@ -1,5 +1,8 @@
+import { Item } from '../models/Item.js';
 import { Stock } from '../models/Stock.js';
 import { StockMovement } from '../models/StockMovement.js';
+import { Warehouse } from '../models/Warehouse.js';
+import { bringBack } from './deleted.js';
 import { badRequest } from './errors.js';
 import { roundQuantity } from './values.js';
 
@@ -44,6 +47,12 @@ export async function changeStock({
   if (stock.quantity !== roundQuantity(stock.quantity)) {
     stock.quantity = roundQuantity(stock.quantity);
     await stock.save({ session });
+  }
+
+  // Cancelling an old sale can return stock of something deleted. Stock is never hidden.
+  if (delta > 0) {
+    await bringBack(Item, item, session);
+    await bringBack(Warehouse, warehouse, session);
   }
 
   await StockMovement.create([{ ...key, delta, balance: stock.quantity, ...movement }], { session });

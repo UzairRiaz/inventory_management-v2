@@ -4,9 +4,10 @@ import { withParams } from '../api';
 import { useAuth } from '../auth/AuthContext';
 import { Empty, Loaded, useToast } from '../components/Feedback';
 import { Icon } from '../components/Icon';
-import { Page } from '../components/Layout';
+import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
+import { BringBack, DeleteSheet } from '../components/Sheet';
 import { useGet } from '../data';
 import { formatDate } from '../utils/dates';
 import { formatBalance, formatMoney, unusualMethod, whatsAppLink } from '../utils/format';
@@ -40,6 +41,7 @@ function statementText({ customer, lines, startingBalance, total, shop }) {
 function AccountView({ account }) {
   const { user, canManage } = useAuth();
   const toast = useToast();
+  const goBack = useGoBack('/org/customers');
   const [open, setOpen] = useState(null);
   const [showAll, setShowAll] = useState(false);
   const { customer, summary, statement } = account;
@@ -74,10 +76,17 @@ function AccountView({ account }) {
         {summary.openingBalance > 0 ? <div className="balance-sub">Includes old balance of {formatMoney(summary.openingBalance)}</div> : null}
       </div>
 
-      <div className="actions">
-        <Link className={`btn${total > 0 ? ' primary' : ''}`} to={`/org/payments/new?customer=${customer._id}`}>Receive payment</Link>
-        <Link className={`btn${total > 0 ? '' : ' primary'}`} to={`/org/sales/new?customer=${customer._id}`}>New sale</Link>
-      </div>
+      {customer.deletedAt ? (
+        <>
+          <p className="note">Deleted on {formatDate(customer.deletedAt)} by {customer.deletedBy}. Not in your customer list.</p>
+          {canManage ? <BringBack kind="customer" record={customer} /> : null}
+        </>
+      ) : (
+        <div className="actions">
+          <Link className={`btn${total > 0 ? ' primary' : ''}`} to={`/org/payments/new?customer=${customer._id}`}>Receive payment</Link>
+          <Link className={`btn${total > 0 ? '' : ' primary'}`} to={`/org/sales/new?customer=${customer._id}`}>New sale</Link>
+        </div>
+      )}
 
       <div className="actions">
         {customer.phone ? <a className="btn small" href={`tel:${customer.phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={18} />Call</a> : null}
@@ -123,9 +132,15 @@ function AccountView({ account }) {
           ['Balance when added', statement.startingBalance > 0 && formatMoney(statement.startingBalance)],
         ]}
       />
-      {canManage ? <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit customer</button> : null}
+      {canManage && !customer.deletedAt ? (
+        <div className="actions">
+          <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit customer</button>
+          <button type="button" className="btn danger-text" onClick={() => setOpen('delete')}>Delete customer</button>
+        </div>
+      ) : null}
 
       {open === 'edit' ? <CustomerSheet customer={customer} onClose={() => setOpen(null)} /> : null}
+      {open === 'delete' ? <DeleteSheet kind="customer" record={customer} onClose={() => setOpen(null)} onDone={goBack} /> : null}
       {open?.kind === 'payment' ? (
         <PaymentSheet
           payment={{ ...open, amount: open.paid, customer: customer._id, customerName: customer.name }}

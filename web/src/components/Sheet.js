@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useAuth } from '../auth/AuthContext';
 import { useSave } from '../data';
 import { ErrorNote } from './Feedback';
 import { Field, TextInput } from './Form';
@@ -110,5 +111,53 @@ export function VoidSheet({ title, path, send, effect, message, onClose, onDone 
         <TextInput value={reason} onChange={setReason} placeholder="e.g. Entered twice" />
       </Field>
     </FormSheet>
+  );
+}
+
+/**
+ * Deletes an item, customer, supplier or warehouse. `onDone` runs after the sheet has left the
+ * browser history, so it can go back to the list or close the sheet underneath.
+ */
+export function DeleteSheet({ kind, record, onClose, onDone }) {
+  const { api } = useAuth();
+  const { busy, error, save } = useSave();
+  const isOpen = useRef(true);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
+
+  const submit = async () => {
+    const path = `/deleted/${kind}/${record._id}`;
+    const result = await save({ path }, () => api.post(path), `${record.name} deleted`);
+    // The phone's Back button may have closed the sheet while it was saving.
+    if (!result || !isOpen.current) return;
+    window.addEventListener('popstate', () => onDone(), { once: true });
+    onClose();
+  };
+
+  return (
+    <FormSheet title={`Delete ${kind}`} onClose={onClose} onSubmit={submit} busy={busy} error={error} submitLabel={`Delete ${kind}`} danger>
+      <p><strong>{record.name}</strong> leaves your lists. Old sales and history stay.</p>
+      <p>You can bring it back from Menu → Deleted.</p>
+    </FormSheet>
+  );
+}
+
+/** Puts a deleted record back in the lists. */
+export function BringBack({ kind, record, onDone }) {
+  const { api } = useAuth();
+  const { busy, error, save } = useSave();
+  const submit = async () => {
+    const path = `/deleted/${kind}/${record._id}/restore`;
+    if (await save({ path }, () => api.post(path), `${record.name} is back in your lists`)) onDone?.();
+  };
+  return (
+    <>
+      <ErrorNote message={error} />
+      <button type="button" className="btn primary block" onClick={submit} disabled={busy}>{busy ? 'Saving…' : 'Bring back'}</button>
+    </>
   );
 }

@@ -5,6 +5,7 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted } from '../utils/deleted.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { findAutomaticEntries } from '../utils/ledger.js';
 import { METHODS, readMethod } from '../utils/method.js';
@@ -103,6 +104,7 @@ router.post('/', async (req, res, next) => {
     if (itemId) {
       const item = await Item.findOne(withTenantFilter(req, { _id: itemId }));
       if (!item) throw notFound('Item not found');
+      assertNotDeleted(item);
       payload.item = item._id;
       payload.quantity = Number(req.body.quantity || 1);
       payload.unitPrice = Number(req.body.unitPrice ?? item.sellingPrice ?? 0);

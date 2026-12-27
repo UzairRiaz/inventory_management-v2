@@ -4,6 +4,7 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Vendor } from '../models/Vendor.js';
 import { logActivity } from '../utils/activity.js';
+import { NOT_DELETED, refuseDeleted } from '../utils/deleted.js';
 
 const router = Router();
 
@@ -12,7 +13,7 @@ router.use(requireTenant);
 
 router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
-    const vendors = await Vendor.find(withTenantFilter(req)).sort({ name: 1 });
+    const vendors = await Vendor.find(withTenantFilter(req, NOT_DELETED)).sort({ name: 1 });
     res.json(vendors);
   } catch (error) {
     next(error);
@@ -43,6 +44,7 @@ router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
 
 router.put('/:vendorId', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
+    await refuseDeleted(Vendor, withTenantFilter(req, { _id: req.params.vendorId }));
     const vendor = await Vendor.findOneAndUpdate(
       withTenantFilter(req, { _id: req.params.vendorId }),
       {

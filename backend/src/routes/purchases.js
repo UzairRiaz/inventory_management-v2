@@ -7,12 +7,14 @@ import { Item } from '../models/Item.js';
 import { Vendor } from '../models/Vendor.js';
 import { Warehouse } from '../models/Warehouse.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted } from '../utils/deleted.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
 import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, exactText, sendList } from '../utils/paging.js';
 import { changeStock } from '../utils/stock.js';
+import { bringBackOwedSuppliers, supplierBalances } from '../utils/suppliers.js';
 import { withTransaction } from '../utils/transaction.js';
 import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber, roundQuantity } from '../utils/values.js';
 import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
@@ -76,42 +78,8 @@ router.get('/summary', async (req, res, next) => {
 // GET /api/purchases/suppliers — every supplier with what we owe them
 router.get('/suppliers', async (req, res, next) => {
   try {
-    const [vendors, totals] = await Promise.all([
-      Vendor.find(withTenantFilter(req)).sort({ name: 1 }).lean(),
-      Purchase.aggregate([
-        { $match: withTenantFilter(req, { ...ACTIVE }) },
-        {
-          $group: {
-            _id: { vendor: '$vendor', supplier: '$supplier' },
-            owed: { $sum: { $cond: [{ $eq: ['$paymentType', 'credit'] }, '$remainingAmount', 0] } },
-            purchases: { $sum: 1 },
-            lastPurchaseAt: { $max: '$purchasedAt' },
-          },
-        },
-      ]),
-    ]);
-
-    const nameKey = (name) => String(name || '').trim().toLowerCase();
-    const rows = new Map();
-    const vendorKeyByName = new Map();
-    for (const vendor of vendors) {
-      const { _id, name, phone, email, address, isActive } = vendor;
-      rows.set(String(_id), { vendorId: _id, name, phone, email, address, isActive, owed: 0, purchases: 0, lastPurchaseAt: null });
-      vendorKeyByName.set(nameKey(name), String(_id));
-    }
-    for (const total of totals) {
-      const name = String(total._id.supplier || '').trim();
-      const vendorKey = total._id.vendor ? String(total._id.vendor) : vendorKeyByName.get(nameKey(name));
-      const key = vendorKey && rows.has(vendorKey) ? vendorKey : `name:${nameKey(name)}`;
-      if (!rows.has(key)) {
-        rows.set(key, { vendorId: null, name: name || 'No supplier name', supplier: name, owed: 0, purchases: 0, lastPurchaseAt: null });
-      }
-      const row = rows.get(key);
-      row.owed = money(row.owed + total.owed);
-      row.purchases += total.purchases;
-      if (!row.lastPurchaseAt || total.lastPurchaseAt > row.lastPurchaseAt) row.lastPurchaseAt = total.lastPurchaseAt;
-    }
-    res.json([...rows.values()]);
+    const rows = await supplierBalances(req.tenant.organizationId);
+    res.json(rows.filter((row) => row.owed > 0 || !row.deletedAt));
   } catch (err) {
     next(err);
   }
@@ -132,6 +100,7 @@ async function resolvePurchasedItem({ organization, category, itemId, rawMateria
   if (category === 'item') {
     const item = await Item.findOne({ _id: itemId, organization }).session(session);
     if (!item) throw notFound('Item not found');
+    assertNotDeleted(item);
     if ((item.itemType || 'finished_good') !== 'finished_good') throw badRequest('Selected item must be a finished good');
     return item;
   }
@@ -140,8 +109,10 @@ async function resolvePurchasedItem({ organization, category, itemId, rawMateria
   const existing = await Item.findOne({ organization, name }).session(session);
   if (existing) {
     if (existing.itemType !== 'raw_material') {
+      assertNotDeleted(existing);
       throw badRequest('An item with this name already exists as a finished good');
     }
+    // If it was deleted, adding its stock brings it back.
     return existing;
   }
 
@@ -167,8 +138,10 @@ async function createPurchase(req, session) {
 
   const warehouse = await Warehouse.findOne({ _id: warehouseId, organization }).session(session);
   if (!warehouse) throw notFound('Warehouse not found');
+  assertNotDeleted(warehouse);
   const vendor = vendorId ? await Vendor.findOne({ _id: vendorId, organization }).session(session) : null;
   if (vendorId && !vendor) throw notFound('Vendor not found');
+  assertNotDeleted(vendor);
 
   const item = await resolvePurchasedItem({ organization, category, itemId, rawMaterialName, price, session });
   if (price > 0 && item.manufacturingPrice !== price) {
@@ -230,7 +203,9 @@ async function createPurchase(req, session) {
     });
   }
 
-  return purchase.save({ session });
+  await purchase.save({ session });
+  await bringBackOwedSuppliers(organization, session);
+  return purchase;
 }
 
 // POST /api/purchases — create purchase (+ adjusts stock, + updates item mfg price)
@@ -272,6 +247,8 @@ router.put('/:id', async (req, res, next) => {
       if (vendorId) {
         const vendor = await Vendor.findOne({ _id: vendorId, organization });
         if (!vendor) return res.status(404).json({ message: 'Vendor not found' });
+        const unchanged = await Purchase.exists({ _id: req.params.id, organization, vendor: vendor._id });
+        if (!unchanged) assertNotDeleted(vendor);
         update.vendor = vendor._id;
         update.supplier = vendor.name;
       } else {
@@ -290,6 +267,7 @@ router.put('/:id', async (req, res, next) => {
 
     if (!purchase) return res.status(404).json({ message: 'Purchase not found' });
 
+    await bringBackOwedSuppliers(organization);
     await logActivity(req, 'PURCHASE_UPDATE', 'Purchase', purchase._id, { supplier, note });
 
     res.json(purchase);
@@ -327,7 +305,7 @@ const handleVoidPurchase = async (req, res, next) => {
           by: actorName(req),
         },
         shortageMessage: (available) =>
-          `Cannot void this purchase: only ${available} of the ${purchase.quantity} units are still in stock.`,
+          `Cannot cancel this purchase: only ${available} of the ${purchase.quantity} units are still in stock.`,
       });
       await voidCashEntries({ req, session, ids: purchase.payments.map((payment) => payment.ledgerEntry) });
 
@@ -421,6 +399,7 @@ const handleVoidPayment = async (req, res, next) => {
       // Without its payment a cash purchase is money we owe, so it must show as payable.
       purchase.paymentType = 'credit';
       await purchase.save({ session });
+      await bringBackOwedSuppliers(purchase.organization, session);
       return { purchase, amount };
     });
 

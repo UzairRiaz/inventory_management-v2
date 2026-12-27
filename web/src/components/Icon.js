@@ -28,6 +28,7 @@ const paths = {
   message: <path d="M4 20l1.300-4A8 8 0 1 1 8.500 19z" />,
   share: <><path d="M12 15V3M8 6.500 12 3l4 3.500" /><path d="M6 11H5v10h14V11h-1" /></>,
   download: <><path d="M12 3v12M8 11.5 12 15l4-3.5" /><path d="M4 17v4h16v-4" /></>,
+  trash: <><path d="M4 7h16M9 7V4h6v3" /><path d="M6 7l1 14h10l1-14M10 11v6M14 11v6" /></>,
   edit: <path d="M4 20l1-4.500L16.500 4 20 7.500 8.500 19z" />,
 };
 

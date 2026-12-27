@@ -4,6 +4,7 @@ import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Item } from '../models/Item.js';
 import { logActivity } from '../utils/activity.js';
+import { explainDuplicate, NOT_DELETED, refuseDeleted } from '../utils/deleted.js';
 import { nonNegativeNumber } from '../utils/values.js';
 
 const router = Router();
@@ -12,12 +13,14 @@ const router = Router();
 const readReorderLevel = (value) =>
   value === undefined || value === null || value === '' ? undefined : nonNegativeNumber(value, 'Low stock level');
 
+const nameFilter = (req) => withTenantFilter(req, { name: String(req.body.name).trim() });
+
 router.use(requireAuth);
 router.use(requireTenant);
 
 router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
-    const filter = withTenantFilter(req, {});
+    const filter = withTenantFilter(req, { ...NOT_DELETED });
     if (req.query.itemType) {
       filter.itemType = req.query.itemType;
     }
@@ -55,12 +58,13 @@ router.post('/', requireRoles('admin', 'manager'), async (req, res, next) => {
 
     res.status(201).json(item);
   } catch (error) {
-    next(error);
+    next(await explainDuplicate(error, Item, nameFilter(req)));
   }
 });
 
 router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
+    await refuseDeleted(Item, withTenantFilter(req, { _id: req.params.id }));
     const reorderLevel = readReorderLevel(req.body.reorderLevel);
     const item = await Item.findOneAndUpdate(
       withTenantFilter(req, { _id: req.params.id }),
@@ -96,7 +100,7 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
 
     res.json(item);
   } catch (error) {
-    next(error);
+    next(await explainDuplicate(error, Item, nameFilter(req)));
   }
 });
 

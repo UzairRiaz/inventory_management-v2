@@ -7,6 +7,7 @@ import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Receipt } from '../models/Receipt.js';
 import { Sale } from '../models/Sale.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted } from '../utils/deleted.js';
 import { applyChosenSplit, loadDues, payDues, splitOldestFirst, useAdvance } from '../utils/dues.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
@@ -142,6 +143,7 @@ router.get('/', async (req, res, next) => {
 router.post('/preview', async (req, res, next) => {
   try {
     const customer = await findCustomer(req, req.body.customerId);
+    assertNotDeleted(customer);
     const { dues, total } = await loadDues(customer);
     const hasAmount = req.body.amount !== undefined && req.body.amount !== null && req.body.amount !== '';
     const amount = hasAmount ? money(positiveNumber(req.body.amount, 'Amount received')) : 0;
@@ -162,6 +164,7 @@ router.post('/preview', async (req, res, next) => {
 
 async function createReceipt(req, session) {
   const customer = await findCustomer(req, req.body.customerId, session);
+  assertNotDeleted(customer);
   const amount = money(positiveNumber(req.body.amount, 'Amount received'));
   const paidAt = dateOr(req.body.paidAt, new Date());
   const { note, allocations } = req.body;

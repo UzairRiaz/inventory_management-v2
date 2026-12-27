@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { Customer } from '../models/Customer.js';
 import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Sale } from '../models/Sale.js';
+import { bringBack } from './deleted.js';
 import { badRequest } from './errors.js';
 import { money } from './values.js';
 import { ACTIVE } from './void.js';
@@ -103,13 +104,16 @@ export async function payDues({ customer, split, sales, details, session }) {
  * Uses the customer's advance on whatever they owe, oldest first. Called after every
  * change, so nobody has an advance and unpaid sales at the same time. It adds nothing to
  * the cash book: the money was recorded when it was received.
+ *
+ * A deleted customer who has a balance again comes back, so the money is never hidden.
  */
 export async function useAdvance({ organization, customerId, session, paidAt = new Date() }) {
   if (!customerId) return;
   const customer = await Customer.findOne({ _id: customerId, organization }).session(session);
-  if (!(customer?.advance > 0)) return;
+  if (!customer || !(customer.advance > 0 || customer.deletedAt)) return;
 
   const { dues, total, sales } = await loadDues(customer, session);
+  if (customer.deletedAt && total !== money(customer.advance)) await bringBack(Customer, customer._id, session);
   const amount = money(Math.min(customer.advance, total));
   if (amount <= 0) return;
   customer.advance = money(customer.advance - amount);
@@ -136,8 +140,9 @@ export async function returnAdvance({ sale, amount, session }) {
 }
 
 /**
- * Every customer with what they owe. A negative total is money they paid in advance. Old credit sales made to a typed-in name have no
- * customer record, so they get their own row with `customerId: null`.
+ * Every customer with what they owe. A negative total is money they paid in advance. Deleted
+ * customers are left out, unless they have a balance. Old credit sales made to a typed-in name
+ * have no customer record, so they get their own row with `customerId: null`.
  */
 export async function customerBalances(organizationId) {
   const organization = new mongoose.Types.ObjectId(organizationId);
@@ -156,7 +161,7 @@ export async function customerBalances(organizationId) {
   ]);
 
   const byCustomer = new Map(sales.filter((row) => row._id.customer).map((row) => [String(row._id.customer), row]));
-  const saved = customers.map((customer) => {
+  const rows = customers.map((customer) => {
     const row = byCustomer.get(String(customer._id));
     const opening = money(customer.openingBalance);
     const credit = money(row?.credit);
@@ -170,8 +175,10 @@ export async function customerBalances(organizationId) {
       advance: money(customer.advance),
       total: money(opening + credit - money(customer.advance)),
       lastSaleAt: row?.lastSaleAt || null,
+      deletedAt: customer.deletedAt,
     };
   });
+  const saved = rows.filter((row) => row.total !== 0 || !row.deletedAt);
   const unsaved = sales
     .filter((row) => !row._id.customer && money(row.credit) > 0)
     .map((row) => ({

@@ -8,6 +8,7 @@ import { Warehouse } from '../models/Warehouse.js';
 import { Customer } from '../models/Customer.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { logActivity } from '../utils/activity.js';
+import { assertNotDeleted } from '../utils/deleted.js';
 import { advanceUsedOn, returnAdvance, useAdvance } from '../utils/dues.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
@@ -59,6 +60,8 @@ async function buildSaleLines({ organization, items, previousLines = [], discoun
     names.set(String(item._id), item.name);
 
     const before = previous.get(String(item._id));
+    // An old sale can still be edited after one of its items was deleted.
+    if (!before) assertNotDeleted(item);
     const unitManufacturingPrice = nonNegativeNumber(
       line.unitManufacturingPrice ?? before?.unitManufacturingPrice ?? item.manufacturingPrice,
       'Cost price'
@@ -207,11 +210,13 @@ async function createSale(req, session) {
 
   const warehouse = await Warehouse.findOne({ _id: warehouseId, organization }).session(session);
   if (!warehouse) throw notFound('Warehouse not found');
+  assertNotDeleted(warehouse);
 
   let customer = null;
   if (customerId) {
     customer = await Customer.findOne({ _id: customerId, organization }).session(session);
     if (!customer) throw notFound('Customer not found');
+    assertNotDeleted(customer);
   }
   if (paymentType === 'credit' && !customer) {
     throw badRequest('Choose or add a saved customer to sell on credit');
@@ -604,6 +609,7 @@ async function updateSale(req, session) {
   if (customerId) {
     const customer = await Customer.findOne({ _id: customerId, organization }).session(session);
     if (!customer) throw notFound('Customer not found');
+    if (String(customer._id) !== previousCustomer) assertNotDeleted(customer);
     sale.customer = customer._id;
     sale.customerName = customer.name;
   } else if (customerName !== undefined) {
