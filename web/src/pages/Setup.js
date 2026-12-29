@@ -250,6 +250,8 @@ const ACTIONS = {
   CUSTOMER_PAYMENT: 'Received an old balance payment',
   ACCOUNT_ENTRY_CREATE: 'Added a debit or credit entry',
   ACCOUNT_ENTRY_VOID: 'Cancelled a debit or credit entry',
+  SUPPLIER_ENTRY_CREATE: 'Added a supplier entry',
+  SUPPLIER_ENTRY_VOID: 'Cancelled a supplier entry',
   STOCK_ADJUST: 'Adjusted stock',
   STOCK_CLEAR: 'Set stock to zero',
   LEDGER_CREATE: 'Added a cash book entry',
@@ -299,7 +301,7 @@ export function Activity() {
                 <Row
                   key={log._id}
                   title={actionName(log.actionType)}
-                  sub={[formatTime(log.createdAt), log.actorName, log.details?.customerName || log.details?.itemName || log.details?.name].filter(Boolean).join(' · ')}
+                  sub={[formatTime(log.createdAt), log.actorName, log.details?.customerName || log.details?.itemName || log.details?.name || log.details?.supplier].filter(Boolean).join(' · ')}
                   onClick={() => setOpen(log)}
                 />
               )}

@@ -14,7 +14,8 @@ const EVERYONE = [
   ['note', 'Quotations', 'Tap ＋ and New quotation to offer prices. When the customer agrees, tap Make sale.'],
 ];
 const MANAGERS = [
-  ['book', 'Change a balance without a sale', 'Tap ＋ and Debit or credit entry, for a cash loan, an extra charge or damaged goods.'],
+  ['book', 'Change a balance without a sale', 'Tap ＋ and Debit or credit entry, for a loan, an extra charge or returned goods. It works for customers and suppliers.'],
+  ['supplier', 'One payment for many purchases', 'Open a supplier and tap Pay supplier. It pays the oldest purchases first.'],
   ['sales', 'Sell services too', 'Open Stock, tap Add item and choose Service, for work such as repair or delivery. It needs no stock.'],
   ['close', 'Delete is now Cancel', 'A cancelled sale, payment or purchase stays visible, but no longer counts in any total.'],
   ['trash', 'Remove what you do not need', 'Delete old items, customers, suppliers and warehouses. Bring them back from Menu → Deleted.'],

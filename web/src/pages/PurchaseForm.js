@@ -124,7 +124,7 @@ function PurchaseEditor({ stock }) {
           <PickerButton
             value={supplier?.name}
             placeholder="Choose supplier"
-            detail={supplier?.owed > 0 && `You already owe ${formatMoney(supplier.owed)}`}
+            detail={(supplier?.owed > 0 && `You already owe ${formatMoney(supplier.owed)}`) || (supplier?.owed < 0 && `You have an advance of ${formatMoney(-supplier.owed)}`)}
             onClick={() => setOpen('supplier')}
           />
         </Field>

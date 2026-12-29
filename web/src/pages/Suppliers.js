@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { withParams } from '../api';
 import { useAuth } from '../auth/AuthContext';
+import { EntrySheet } from '../components/EntrySheet';
 import { Empty, Loaded, LoadMore } from '../components/Feedback';
 import { Field, SearchBox, TextInput } from '../components/Form';
 import { Icon } from '../components/Icon';
@@ -10,9 +11,16 @@ import { Facts, List, Row } from '../components/List';
 import { DeleteSheet, FormSheet, Sheet } from '../components/Sheet';
 import { useGet, usePages, useSave } from '../data';
 import { formatDate } from '../utils/dates';
-import { formatMoney, matches, plural, sameText } from '../utils/format';
+import { formatMoney, matches, methodName, plural, sameText } from '../utils/format';
 import { useUrlState } from '../utils/hooks';
 import { PurchaseRow } from './Purchases';
+
+/** The right side of a supplier's row: what we owe them, or our advance with them. */
+function owedEnd(owed, settled) {
+  if (owed > 0) return { end: formatMoney(owed), endSub: 'you owe' };
+  if (owed < 0) return { end: formatMoney(-owed), endSub: <span className="good-text">advance</span> };
+  return { endSub: settled };
+}
 
 function SupplierSheet({ supplier, name = '', onClose, onSaved }) {
   const { api } = useAuth();
@@ -79,8 +87,7 @@ export function SupplierPicker({ savedOnly, onPick, onClose }) {
                   key={row.vendorId || row.name}
                   title={row.name}
                   sub={row.phone}
-                  end={row.owed > 0 ? formatMoney(row.owed) : undefined}
-                  endSub={row.owed > 0 ? 'you owe' : undefined}
+                  {...owedEnd(row.owed)}
                   onClick={() => pick(row)}
                 />
               ))}
@@ -112,8 +119,7 @@ export default function Suppliers() {
                   to={withParams('/org/suppliers/account', { id: row.vendorId, name: row.name, unnamed: !row.vendorId && !row.supplier ? 1 : '' })}
                   title={row.name}
                   sub={row.phone || (row.lastPurchaseAt && `Last purchase ${formatDate(row.lastPurchaseAt)}`)}
-                  end={row.owed > 0 ? formatMoney(row.owed) : undefined}
-                  endSub={row.owed > 0 ? 'you owe' : <span className="good-text">Settled</span>}
+                  {...owedEnd(row.owed, <span className="good-text">Settled</span>)}
                 />
               ))}
             </List>
@@ -134,6 +140,7 @@ export function SupplierAccount() {
   const name = params.get('name') || '';
   const suppliers = useGet('/purchases/suppliers');
   const supplier = suppliers.data?.find((row) => (id ? row.vendorId === id : row.name === name));
+  const entries = usePages(id ? withParams('/supplier-entries', { vendorId: id }) : null);
   const purchases = usePages(
     params.get('unnamed') ? '/purchases?noSupplier=1' : withParams('/purchases', { vendorId: id, supplier: supplier?.name || name })
   );
@@ -145,10 +152,14 @@ export function SupplierAccount() {
           supplier ? (
             <>
               <div className={`balance${supplier.owed > 0 ? '' : ' settled'}`}>
-                <div className="balance-label">{supplier.owed > 0 ? 'You owe' : 'Balance'}</div>
-                <div className="balance-amount">{supplier.owed > 0 ? formatMoney(supplier.owed) : 'Nothing due'}</div>
-                {supplier.owed > 0 ? <div className="balance-sub">Open an unpaid purchase to pay it</div> : null}
+                <div className="balance-label">{(supplier.owed > 0 && 'You owe') || (supplier.owed < 0 && 'Your advance') || 'Balance'}</div>
+                <div className="balance-amount">{supplier.owed === 0 ? 'Nothing due' : formatMoney(Math.abs(supplier.owed))}</div>
+                {supplier.owed > 0 && !supplier.vendorId ? <div className="balance-sub">Open an unpaid purchase to pay it</div> : null}
+                {supplier.owed < 0 ? <div className="balance-sub">Used on the next unpaid purchase</div> : null}
               </div>
+              {supplier.vendorId ? (
+                <Link className={`btn block${supplier.owed > 0 ? ' primary' : ''}`} to={withParams('/org/entries/new', { supplier: supplier.vendorId, pay: 1 })}>Pay supplier</Link>
+              ) : null}
               {supplier.phone || supplier.vendorId ? (
                 <div className="actions">
                   {supplier.phone ? <a className="btn small" href={`tel:${supplier.phone.replace(/[^\d+]/g, '')}`}><Icon name="phone" size={18} />Call</a> : null}
@@ -160,11 +171,31 @@ export function SupplierAccount() {
                   ) : null}
                 </div>
               ) : null}
+              {supplier.vendorId ? (
+                <Link className="btn block" to={withParams('/org/entries/new', { supplier: supplier.vendorId })}>Debit or credit entry</Link>
+              ) : null}
               {supplier.address || supplier.email ? <Facts items={[['Address', supplier.address], ['Email', supplier.email]]} /> : null}
             </>
           ) : null
         }
       </Loaded>
+      {entries.data?.length > 0 ? (
+        <>
+          <List title="Debits, credits and payments">
+            {entries.data.map((entry) => (
+              <Row
+                key={entry._id}
+                onClick={() => setOpen({ entry })}
+                title={entry.description}
+                sub={[formatDate(entry.entryDate), entry.type === 'debit' ? 'Debit' : 'Credit', entry.method && methodName(entry.method)].filter(Boolean).join(' · ')}
+                end={entry.type === 'credit' ? formatMoney(entry.amount) : <span className="good-text">− {formatMoney(entry.amount)}</span>}
+                endSub={entry.remainingAmount > 0 ? <span className="warn-text">{formatMoney(entry.remainingAmount)} due</span> : undefined}
+              />
+            ))}
+          </List>
+          <LoadMore query={entries} />
+        </>
+      ) : null}
       <Loaded query={purchases}>
         {(rows) =>
           rows.length === 0 ? <Empty title="No purchases yet" /> : (
@@ -175,6 +206,15 @@ export function SupplierAccount() {
       <LoadMore query={purchases} />
       {open === 'delete' ? (
         <DeleteSheet kind="supplier" record={{ _id: supplier.vendorId, name: supplier.name }} onClose={() => setOpen(null)} onDone={goBack} />
+      ) : null}
+      {open?.entry ? (
+        <EntrySheet
+          entry={{ ...open.entry, date: open.entry.entryDate, due: open.entry.remainingAmount }}
+          path={`/supplier-entries/${open.entry._id}/void`}
+          moneyLabel={open.entry.type === 'debit' ? 'Money paid' : 'Money received'}
+          effect={`You ${open.entry.type === 'debit' ? 'owe this amount again' : 'no longer owe this amount'}.`}
+          onClose={() => setOpen(null)}
+        />
       ) : null}
       {open === 'edit' ? (
         <SupplierSheet

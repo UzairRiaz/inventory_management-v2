@@ -2,15 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { withParams } from '../api';
 import { useAuth } from '../auth/AuthContext';
+import { EntrySheet } from '../components/EntrySheet';
 import { Empty, Loaded, useToast } from '../components/Feedback';
 import { Icon } from '../components/Icon';
 import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
-import { BringBack, DeleteSheet, Sheet, VoidSheet } from '../components/Sheet';
+import { BringBack, DeleteSheet } from '../components/Sheet';
 import { useGet } from '../data';
-import { formatDate, formatDateTime } from '../utils/dates';
-import { formatBalance, formatMoney, methodName, unusualMethod, whatsAppLink } from '../utils/format';
+import { formatDate } from '../utils/dates';
+import { formatBalance, formatMoney, unusualMethod, whatsAppLink } from '../utils/format';
 import { joinPaymentsAtSale } from '../utils/statement';
 import PaymentSheet from './PaymentSheet';
 import { SaleRow } from './Sales';
@@ -38,43 +39,6 @@ function statementText({ customer, lines, startingBalance, total, shop }) {
   ]
     .filter((line) => typeof line === 'string')
     .join('\n');
-}
-
-/** Details of a debit or credit, with Cancel for managers. */
-function EntrySheet({ entry, customer, onClose }) {
-  const { api, canManage } = useAuth();
-  const [voiding, setVoiding] = useState(false);
-  const isDebit = entry.type === 'debit';
-  return (
-    <Sheet title={isDebit ? 'Debit' : 'Credit'} onClose={onClose}>
-      <Facts
-        items={[
-          ['Amount', formatMoney(entry.charge || entry.paid)],
-          ['For', entry.description],
-          ['Still due', entry.due > 0 && entry.due < entry.charge && formatMoney(entry.due)],
-          ['Money given', entry.method && methodName(entry.method)],
-          ['Date', formatDateTime(entry.date)],
-          ['Added by', entry.addedBy],
-        ]}
-      />
-      {canManage ? <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Cancel entry</button> : null}
-      {voiding ? (
-        <VoidSheet
-          title="Cancel entry"
-          path={`/entries/${entry.id}/void`}
-          send={api.post}
-          effect={
-            isDebit
-              ? `${customer.name} no longer owes this amount.${entry.method ? ' The money given also leaves the cash book.' : ''}`
-              : `${customer.name} owes this amount again.`
-          }
-          message="Entry cancelled"
-          onClose={() => setVoiding(false)}
-          onDone={onClose}
-        />
-      ) : null}
-    </Sheet>
-  );
 }
 
 function AccountView({ account }) {
@@ -197,7 +161,15 @@ function AccountView({ account }) {
 
       {open === 'edit' ? <CustomerSheet customer={customer} onClose={() => setOpen(null)} /> : null}
       {open === 'delete' ? <DeleteSheet kind="customer" record={customer} onClose={() => setOpen(null)} onDone={goBack} /> : null}
-      {open?.kind === 'entry' ? <EntrySheet entry={open} customer={customer} onClose={() => setOpen(null)} /> : null}
+      {open?.kind === 'entry' ? (
+        <EntrySheet
+          entry={{ ...open, amount: open.charge || open.paid }}
+          path={`/entries/${open.id}/void`}
+          moneyLabel="Money given"
+          effect={`${customer.name} ${open.type === 'debit' ? 'no longer owes this amount' : 'owes this amount again'}.`}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
       {open?.kind === 'payment' ? (
         <PaymentSheet
           payment={{ ...open, amount: open.paid, customer: customer._id, customerName: customer.name }}
