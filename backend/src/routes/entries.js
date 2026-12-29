@@ -30,9 +30,9 @@ async function findCustomer(req, id, session) {
 }
 
 async function createEntry(req, session) {
-  const { type, moneyGiven } = req.body;
+  const { type, withMoney } = req.body;
   if (!['debit', 'credit'].includes(type)) throw badRequest('Choose debit or credit');
-  if (moneyGiven && type === 'credit') throw badRequest('Only a debit can be money given to the customer');
+  if (withMoney && type === 'credit') throw badRequest('Only a debit can be money given to the customer');
   const amount = money(positiveNumber(req.body.amount, 'Amount'));
   const description = String(req.body.description || '').trim();
   if (!description) throw badRequest('Say what this is for');
@@ -54,7 +54,7 @@ async function createEntry(req, session) {
     clientRequestId: readClientRequestId(req),
   });
 
-  if (moneyGiven) {
+  if (withMoney) {
     entry.method = readMethod(req);
     entry.ledgerEntry = await addCashEntry({
       req,
@@ -77,7 +77,7 @@ async function createEntry(req, session) {
 
 const describe = ({ customerName, type, amount }) => ({ customerName, type, amount });
 
-// POST /api/entries {customerId, type, amount, description, entryDate?, moneyGiven?, method?, clientRequestId?}
+// POST /api/entries {customerId, type, amount, description, entryDate?, withMoney?, method?, clientRequestId?}
 router.post('/', async (req, res, next) => {
   try {
     const organization = new mongoose.Types.ObjectId(req.tenant.organizationId);

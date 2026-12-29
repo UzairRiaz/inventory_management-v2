@@ -62,7 +62,7 @@ test('a debit makes the customer owe more without a sale', async () => {
 
 test('money given to a customer is also in the cash book, until the entry is cancelled', async () => {
   const shop = await shopWithEntries();
-  const entry = await shop.debit(300, { description: 'Loan', moneyGiven: true, method: 'bank' });
+  const entry = await shop.debit(300, { description: 'Loan', withMoney: true, method: 'bank' });
   assert.equal(await shop.balance(), 800);
   assert.deepEqual(await shop.cash(), [0, 300]);
   const [cashEntry] = await shop.ledger();
@@ -211,7 +211,7 @@ test('a wrong entry is refused, and a double tap is saved once', async () => {
   assert.equal((await shop.add('loan', 5)).status, 400);
   assert.equal((await shop.add('debit', 5, { description: ' ' })).status, 400);
   assert.equal((await shop.add('debit', 5, { customerId: undefined })).status, 400);
-  assert.equal((await shop.add('credit', 5, { moneyGiven: true })).status, 400);
+  assert.equal((await shop.add('credit', 5, { withMoney: true })).status, 400);
   const twice = await Promise.all([1, 2].map(() => shop.add('credit', 50, { clientRequestId: 'tap' })));
   assert.equal(shop.ok(twice[0])._id, shop.ok(twice[1])._id);
   assert.equal(await shop.balance(), 450);

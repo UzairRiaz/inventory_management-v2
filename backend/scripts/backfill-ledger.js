@@ -14,7 +14,7 @@
 //
 // Every version of the app stored a link on a payment when it created its entry, so a
 // payment without a link was never recorded. The exception is a payment made from a
-// customer's advance, which was recorded when it was received. Added entries have source "backfill".
+// customer's advance or a supplier's account, which was recorded when the money moved. Added entries have source "backfill".
 // Running it again changes nothing.
 import fs from 'node:fs';
 import mongoose from 'mongoose';

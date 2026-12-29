@@ -48,6 +48,12 @@ for (const organization of await db.collection('organizations').find().sort({ co
       remainingAmount: '$remainingAmount',
     }),
     customerPayments: await totals('customerpayments', { ...scope, ...active }, { amount: '$amount' }),
+    suppliers: await totals('vendors', scope, { advance: '$advance' }),
+    supplierEntries: await totals('supplierentries', { ...scope, ...active }, {
+      debit: amountWhere('$type', 'debit'),
+      credit: amountWhere('$type', 'credit'),
+      remainingAmount: '$remainingAmount',
+    }),
     purchases: await totals('purchases', { ...scope, ...active }, {
       totalAmount: '$totalAmount',
       paidAmount: '$paidAmount',

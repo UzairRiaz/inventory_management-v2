@@ -7,6 +7,7 @@ import { Purchase } from '../models/Purchase.js';
 import { Sale } from '../models/Sale.js';
 import { Stock } from '../models/Stock.js';
 import { StockRequest } from '../models/StockRequest.js';
+import { SupplierEntry } from '../models/SupplierEntry.js';
 import { NOT_DELETED } from '../utils/deleted.js';
 import { customerBalances } from '../utils/dues.js';
 import { businessToday, dateRange, money } from '../utils/values.js';
@@ -51,7 +52,7 @@ router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next
     const today = businessToday();
     const range = dateRange({ from: today, to: today });
 
-    const [balances, sales, cashIn, toPay, low, pendingRequests, recentSales] = await Promise.all([
+    const [balances, sales, cashIn, toPay, supplierEntries, low, pendingRequests, recentSales] = await Promise.all([
       customerBalances(req.tenant.organizationId),
       sumOf(Sale, withTenantFilter(req, { soldAt: range, ...ACTIVE }), 'sellingTotal'),
       sumOf(LedgerEntry, withTenantFilter(req, { entryDate: range, type: 'credit', source: 'auto', ...ACTIVE }), 'amount'),
@@ -62,6 +63,7 @@ router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next
             withTenantFilter(req, { paymentType: 'credit', remainingAmount: { $gt: 0 }, ...ACTIVE }),
             'remainingAmount'
           ),
+      isStaff ? null : sumOf(SupplierEntry, withTenantFilter(req, { remainingAmount: { $gt: 0 }, ...ACTIVE }), 'remainingAmount'),
       lowStock(req),
       StockRequest.countDocuments(
         withTenantFilter(req, { status: 'pending', ...(isStaff && { requestedBy: req.auth.sub }) })
@@ -76,7 +78,7 @@ router.get('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next
     const owing = balances.filter((row) => row.total > 0);
     res.json({
       toReceive: { total: money(owing.reduce((sum, row) => sum + row.total, 0)), customers: owing.length },
-      ...(toPay && { toPay: { total: toPay.total, purchases: toPay.count } }),
+      ...(toPay && { toPay: { total: money(toPay.total + supplierEntries.total), purchases: toPay.count } }),
       today: { sales: sales.total, salesCount: sales.count, cashIn: cashIn.total },
       lowStock: low,
       pendingRequests,

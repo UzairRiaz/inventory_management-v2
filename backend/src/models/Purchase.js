@@ -3,12 +3,15 @@ import { methodField } from '../utils/method.js';
 import { addClientRequestIdIndex, clientRequestIdField } from '../utils/once.js';
 import { voidDetailFields, voidFields } from '../utils/void.js';
 
-const purchasePaymentFields = {
+/** One payment towards a purchase or a supplier entry. */
+export const purchasePaymentFields = {
   amount: { type: Number, required: true },
   paidAt: { type: Date, default: Date.now },
   note: { type: String, trim: true },
   recordedBy: { type: String, trim: true },
   method: methodField,
+  // Paid from our advance with the supplier. Any money is already in the cash book.
+  fromAdvance: { type: Boolean },
   ledgerEntry: { type: mongoose.Schema.Types.ObjectId, ref: 'LedgerEntry' },
   clientRequestId: clientRequestIdField,
 };

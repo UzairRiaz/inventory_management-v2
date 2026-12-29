@@ -13,7 +13,7 @@ Stock, sales of goods and services, customer balances and a cash book for many s
 - **Services**, such as repair or delivery, are items with `itemType: 'service'`. They are sold like goods but never have stock, so a sale of only services has no warehouse. An item cannot change between service and goods once it was used.
 - **Quotations** offer prices without changing stock, balances or any total. A sale made from one (`quotationId` in `POST /api/sales`) closes it, and cancelling that sale opens it again. Stock is checked when the sale is made, not before.
 - **Customer payments** clear the oldest balance first, and the split can be changed. Money above what is owed is kept as an advance, which the next credit sale uses. Using an advance adds nothing to the cash book, because the money was recorded when it arrived.
-- **Debits and credits** (`AccountEntry`) change what a customer owes without a sale. A debit is paid off like a credit sale, and is money out in the cash book only when money was given. A credit is added to the customer's advance, which clears what they owe, and adds nothing to the cash book. Neither counts as a sale or as profit.
+- **Debits and credits** (`AccountEntry`) change what a customer owes without a sale. A debit is paid off like a credit sale, and is money out in the cash book only when money was given. A credit is added to the customer's advance, which clears what they owe, and adds nothing to the cash book. Neither counts as a sale or as profit. Suppliers have the same (`SupplierEntry`) the other way round: a credit means the shop owes more, and a debit, such as a payment for several purchases, clears the oldest first.
 - **Discount** is taken off the whole sale. `sellingTotal` is the amount after it.
 - **Way of payment** is `cash`, `bank` or `wallet` (Easypaisa or JazzCash). Older records have none.
 - **Daily closing** compares the cash counted with what the last count left, plus cash in, minus cash out.
@@ -97,7 +97,7 @@ All protected APIs require:
 - Sales: `/api/sales`, `/api/sales/profit/summary`
 - Quotations: `/api/quotations` (everyone makes, edits and cancels them)
 - Customers and their payments: `/api/customers`, `/api/receipts`
-- Debits and credits without a sale: `/api/entries` (admin and manager)
+- Debits and credits without a sale or purchase: `/api/entries` for customers, `/api/supplier-entries` for suppliers (admin and manager)
 - Buying: `/api/purchases`, `/api/vendors` (admin and manager)
 - Cash book: `/api/ledger`, `/api/ledger/profit/summary` (admin and manager)
 - Daily closing: `/api/closings`, `/api/closings/current` (admin and manager)

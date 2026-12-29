@@ -194,8 +194,12 @@ async function seed() {
   });
 
   const entry = (customer, body, days) => call('POST', '/entries', token, { customerId: customers[customer]._id, ...body, entryDate: daysAgo(days) });
-  await entry('Bismillah Store', { type: 'debit', amount: 3000, description: 'Cash loan', moneyGiven: true }, 9);
+  await entry('Bismillah Store', { type: 'debit', amount: 3000, description: 'Cash loan', withMoney: true }, 9);
   await entry('Bismillah Store', { type: 'credit', amount: 800, description: 'Two towels were damaged' }, 6);
+
+  const supplierEntry = (body, days) => call('POST', '/supplier-entries', token, { vendorId: vendors['Al-Noor Mills']._id, ...body, entryDate: daysAgo(days) });
+  await supplierEntry({ type: 'credit', amount: 2500, description: 'Truck fare they paid' }, 12);
+  await supplierEntry({ type: 'debit', amount: 3600, description: 'Two bed sheets returned' }, 8);
 
   await call('POST', '/ledger', token, { type: 'debit', amount: 35000, category: 'Rent', description: 'Shop rent', entryDate: daysAgo(20) });
   await call('POST', '/ledger', token, { type: 'debit', amount: 4200, category: 'Electricity', description: 'Electricity bill', entryDate: daysAgo(10) });

@@ -31,6 +31,8 @@ const ledgerEntrySchema = new mongoose.Schema(
     linkedPurchase: { type: mongoose.Schema.Types.ObjectId, ref: 'Purchase' },
     // Money handed to a customer, saved with an account entry.
     linkedCustomer: { type: mongoose.Schema.Types.ObjectId, ref: 'Customer' },
+    // Money paid to or received from a supplier with a supplier entry.
+    linkedVendor: { type: mongoose.Schema.Types.ObjectId, ref: 'Vendor' },
     linkedReceipt: { type: mongoose.Schema.Types.ObjectId, ref: 'Receipt' },
     // Entries saved before this field existed have no source.
     source: { type: String, enum: ['manual', 'auto', 'backfill'] },
