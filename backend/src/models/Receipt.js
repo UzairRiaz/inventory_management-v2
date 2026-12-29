@@ -7,7 +7,8 @@ const objectId = mongoose.Schema.Types.ObjectId;
 
 /**
  * Money a customer handed over once, and how it was split. Each part is also saved as
- * a sale payment or an opening balance payment, which remain the source of balances.
+ * a payment of a sale, an account entry or the opening balance, which remain the source of
+ * balances.
  */
 const receiptSchema = new mongoose.Schema(
   {
@@ -21,8 +22,9 @@ const receiptSchema = new mongoose.Schema(
     allocations: [
       {
         _id: false,
-        kind: { type: String, enum: ['opening', 'sale', 'advance'], required: true },
+        kind: { type: String, enum: ['opening', 'sale', 'entry', 'advance'], required: true },
         sale: { type: objectId, ref: 'Sale' },
+        entry: { type: objectId, ref: 'AccountEntry' },
         amount: { type: Number, required: true, min: 0.01 },
       },
     ],

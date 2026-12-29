@@ -99,7 +99,7 @@ async function settleEditedSale({ req, sale, previousType, previousSoldAt, sessi
         if (part === payment.amount) payment.deleteOne();
         else payment.amount = money(payment.amount - part);
       }
-      await returnAdvance({ sale, amount: backToAdvance, session });
+      await returnAdvance({ record: sale, amount: backToAdvance, session });
     }
 
     const paid = totalPaid(sale);
@@ -695,7 +695,7 @@ async function voidSale(req, session) {
   // The customer may still want it, so the quotation is open again.
   if (sale.quotation) await Quotation.updateOne({ _id: sale.quotation, sale: sale._id }, { $unset: { sale: 1 } }, { session });
 
-  await returnAdvance({ sale, amount: advanceUsedOn(sale), session });
+  await returnAdvance({ record: sale, amount: advanceUsedOn(sale), session });
   sale.set({ status: 'void', ...voidDetails(req) });
   await sale.save({ session });
   await useAdvance({ organization: sale.organization, customerId: sale.customer, session });

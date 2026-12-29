@@ -2,6 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
+import { AccountEntry } from '../models/AccountEntry.js';
 import { Customer } from '../models/Customer.js';
 import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Receipt } from '../models/Receipt.js';
@@ -19,15 +20,34 @@ import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
 
+const PAYMENT_LABELS = {
+  sale_payment: 'Sale payment',
+  opening_balance_payment: 'Opening balance payment',
+  entry_payment: 'Account entry payment',
+};
+
 /**
  * The account as a running balance, oldest first. A payment that covered several
  * sales is one line. The last balance is what the customer owes now, or their advance
  * when it is negative. An advance counts when it was received, not when it was used.
  */
-function buildStatement({ openingBalance, sales, payments, advances }) {
+function buildStatement({ openingBalance, sales, entries, payments, advances }) {
   const openingPaid = payments
     .filter((payment) => payment.type === 'opening_balance_payment')
     .reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
+
+  const entryRows = entries.map((entry) => ({
+    kind: 'entry',
+    id: entry._id,
+    type: entry.type,
+    date: entry.entryDate,
+    description: entry.description,
+    addedBy: entry.addedBy,
+    method: entry.method,
+    due: money(entry.remainingAmount),
+    charge: entry.type === 'debit' ? money(entry.amount) : 0,
+    paid: entry.type === 'credit' ? money(entry.amount) : 0,
+  }));
 
   const rows = sales.map((sale) => {
     const recorded = (sale.payments || []).reduce((sum, payment) => sum + Number(payment.amount || 0), 0);
@@ -58,7 +78,7 @@ function buildStatement({ openingBalance, sales, payments, advances }) {
 
   const startingBalance = money(openingBalance + openingPaid);
   let balance = startingBalance;
-  const order = { sale: 0, payment: 1 };
+  const order = { sale: 0, entry: 1, payment: 2 };
   // Money taken with a sale comes right after it, even when two sales have the same time.
   const timeOf = (value) => new Date(value).getTime();
   const soldAt = new Map(sales.map((sale) => [String(sale._id), timeOf(sale.soldAt)]));
@@ -67,7 +87,7 @@ function buildStatement({ openingBalance, sales, payments, advances }) {
     const withSale = !row.receipt && row.sale && soldAt.get(String(row.sale)) === timeOf(row.date);
     return withSale ? String(row.sale) : '~';
   };
-  const lines = [...rows, ...paymentRows.values()]
+  const lines = [...rows, ...entryRows, ...paymentRows.values()]
     .sort(
       (a, b) =>
         timeOf(a.date) - timeOf(b.date) || groupOf(a).localeCompare(groupOf(b)) || order[a.kind] - order[b.kind]
@@ -140,6 +160,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       .sort({ paidAt: -1 })
       .lean();
 
+    const entries = await AccountEntry.find({ organization, customer: customerId, ...ACTIVE }).lean();
+
     const advanceReceipts = await Receipt.find({ organization, customer: customerId, 'allocations.kind': 'advance', ...ACTIVE }).lean();
     const advances = advanceReceipts.map((receipt) => ({
       ...receipt,
@@ -154,7 +176,8 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       .reduce((sum, sale) => sum + Number(sale.remainingAmount || 0), 0);
 
     const openingBalance = Number(customer.openingBalance || 0);
-    const totalOutstanding = openingBalance + creditSalesOutstanding;
+    const entriesOutstanding = entries.reduce((sum, entry) => sum + Number(entry.remainingAmount || 0), 0);
+    const totalOutstanding = openingBalance + creditSalesOutstanding + entriesOutstanding;
 
     const lastSaleDate = sales.length > 0 ? sales[0].soldAt : null;
 
@@ -197,7 +220,19 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       openingBalanceAfter: payment.openingBalanceAfter,
     }));
 
-    const payments = [...salePayments, ...openingPayments].sort(
+    const entryPayments = entries.flatMap((entry) =>
+      entry.payments.map((payment) => ({
+        ...payment,
+        paymentId: payment._id,
+        entryId: entry._id,
+        type: 'entry_payment',
+        customerName: entry.customerName,
+        paymentAmount: payment.amount,
+        paymentDate: payment.paidAt,
+      }))
+    );
+
+    const payments = [...salePayments, ...openingPayments, ...entryPayments].sort(
       (a, b) => new Date(b.paidAt || b.paymentDate) - new Date(a.paidAt || a.paymentDate)
     );
 
@@ -216,7 +251,7 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
         kind: 'payment',
         date: payment.paidAt || payment.paymentDate,
         id: payment.paymentId,
-        label: payment.type === 'opening_balance_payment' ? 'Opening balance payment' : 'Sale payment',
+        label: PAYMENT_LABELS[payment.type],
         sublabel: payment.note || '',
         amount: payment.amount,
         record: payment,
@@ -239,6 +274,7 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       summary: {
         openingBalance,
         creditSalesOutstanding,
+        entriesOutstanding,
         totalOutstanding,
         advance: money(customer.advance),
         balance: money(totalOutstanding - money(customer.advance)),
@@ -250,7 +286,7 @@ router.get('/:customerId/account', requireRoles('admin', 'manager', 'staff'), as
       sales,
       payments,
       timeline,
-      statement: buildStatement({ openingBalance, sales, payments, advances }),
+      statement: buildStatement({ openingBalance, sales, entries, payments, advances }),
     });
   } catch (error) {
     next(error);

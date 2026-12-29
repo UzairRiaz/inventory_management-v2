@@ -193,6 +193,10 @@ async function seed() {
     paidAt: daysAgo(3),
   });
 
+  const entry = (customer, body, days) => call('POST', '/entries', token, { customerId: customers[customer]._id, ...body, entryDate: daysAgo(days) });
+  await entry('Bismillah Store', { type: 'debit', amount: 3000, description: 'Cash loan', moneyGiven: true }, 9);
+  await entry('Bismillah Store', { type: 'credit', amount: 800, description: 'Two towels were damaged' }, 6);
+
   await call('POST', '/ledger', token, { type: 'debit', amount: 35000, category: 'Rent', description: 'Shop rent', entryDate: daysAgo(20) });
   await call('POST', '/ledger', token, { type: 'debit', amount: 4200, category: 'Electricity', description: 'Electricity bill', entryDate: daysAgo(10) });
 

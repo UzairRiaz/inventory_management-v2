@@ -2,6 +2,7 @@ import { Router } from 'express';
 import mongoose from 'mongoose';
 import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
+import { AccountEntry } from '../models/AccountEntry.js';
 import { Customer } from '../models/Customer.js';
 import { CustomerPayment } from '../models/CustomerPayment.js';
 import { Receipt } from '../models/Receipt.js';
@@ -85,6 +86,31 @@ router.get('/', async (req, res, next) => {
       },
       {
         $unionWith: {
+          coll: AccountEntry.collection.name,
+          pipeline: [
+            { $match: { ...scope, 'payments.0': { $exists: true } } },
+            { $unwind: '$payments' },
+            { $match: { 'payments.fromAdvance': { $ne: true } } },
+            {
+              $project: {
+                customer: 1,
+                customerName: 1,
+                receipt: '$payments.receipt',
+                payment: '$payments._id',
+                paidAt: '$payments.paidAt',
+                amount: '$payments.amount',
+                note: '$payments.note',
+                method: '$payments.method',
+                receivedBy: '$payments.receivedBy',
+                kind: 'entry',
+                entry: '$_id',
+              },
+            },
+          ],
+        },
+      },
+      {
+        $unionWith: {
           coll: Receipt.collection.name,
           pipeline: [
             { $match: { ...scope, 'allocations.kind': 'advance' } },
@@ -120,7 +146,7 @@ router.get('/', async (req, res, next) => {
           receivedBy: { $first: '$receivedBy' },
           amount: { $sum: '$amount' },
           atSale: { $max: '$atSale' },
-          parts: { $push: { kind: '$kind', sale: '$sale', payment: '$payment', amount: '$amount' } },
+          parts: { $push: { kind: '$kind', sale: '$sale', entry: '$entry', payment: '$payment', amount: '$amount' } },
         },
       },
       { $sort: { paidAt: -1, _id: -1 } },
@@ -169,7 +195,7 @@ async function createReceipt(req, session) {
   const paidAt = dateOr(req.body.paidAt, new Date());
   const { note, allocations } = req.body;
 
-  const { dues, total, sales } = await loadDues(customer, session);
+  const { dues, total, records } = await loadDues(customer, session);
   // Whatever is above the dues is kept for the customer's next credit sale.
   const extra = money(Math.max(0, amount - total));
   const split = Array.isArray(allocations)
@@ -186,7 +212,7 @@ async function createReceipt(req, session) {
     receivedBy: actorName(req),
     method: readMethod(req),
     allocations: [
-      ...split.filter((row) => row.applied > 0).map(({ kind, sale, applied }) => ({ kind, sale, amount: applied })),
+      ...split.filter((row) => row.applied > 0).map(({ kind, sale, entry, applied }) => ({ kind, sale, entry, amount: applied })),
       ...(extra > 0 ? [{ kind: 'advance', amount: extra }] : []),
     ],
     clientRequestId: readClientRequestId(req),
@@ -208,7 +234,7 @@ async function createReceipt(req, session) {
   await payDues({
     customer,
     split,
-    sales,
+    records,
     details: { paidAt, note, method: receipt.method, receivedBy: receipt.receivedBy, ledgerEntry, receipt: receipt._id },
     session,
   });
@@ -249,7 +275,7 @@ async function voidReceipt(req, session) {
     const customer = await findCustomer(req, receipt.customer, session);
     if (money(customer.advance) < advance) {
       throw badRequest(
-        `Rs ${advance.toLocaleString('en-US')} of this payment was kept as an advance and is already used on a sale. Cancel that sale first.`
+        `Rs ${advance.toLocaleString('en-US')} of this payment was kept as an advance and is already used. Cancel the sale or entry it was used on first.`
       );
     }
     customer.advance = money(customer.advance - advance);
@@ -269,16 +295,18 @@ async function voidReceipt(req, session) {
         { session }
       );
     } else {
-      const sale = await Sale.findOne(withTenantFilter(req, { _id: part.sale })).session(session);
-      if (sale.paymentType === 'cash') {
+      // A sale or an account entry. Both keep their payments in the same way.
+      const Model = part.kind === 'sale' ? Sale : AccountEntry;
+      const record = await Model.findOne(withTenantFilter(req, { _id: part[part.kind] })).session(session);
+      if (record.paymentType === 'cash') {
         throw badRequest('One of these sales was changed to Cash. Change it back to Credit, then cancel this payment.');
       }
-      const payment = sale.payments.find((row) => String(row.receipt) === String(receipt._id));
-      sale.voidedPayments.push({ ...payment.toObject(), ...voidDetails(req) });
+      const payment = record.payments.find((row) => String(row.receipt) === String(receipt._id));
+      record.voidedPayments.push({ ...payment.toObject(), ...voidDetails(req) });
       payment.deleteOne();
-      sale.amountPaid = money(sale.amountPaid - part.amount);
-      sale.remainingAmount = money(sale.sellingTotal - sale.amountPaid);
-      await sale.save({ session });
+      record.amountPaid = money(record.amountPaid - part.amount);
+      record.remainingAmount = money((record.sellingTotal ?? record.amount) - record.amountPaid);
+      await record.save({ session });
     }
   }
 

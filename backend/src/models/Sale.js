@@ -20,7 +20,8 @@ const saleLineSchema = new mongoose.Schema(
   { _id: false }
 );
 
-const salePaymentFields = {
+/** One payment towards a sale or an account entry. */
+export const paymentFields = {
   amount: { type: Number, required: true, min: 0 },
   paidAt: { type: Date, default: Date.now },
   note: { type: String, trim: true },
@@ -58,9 +59,9 @@ const saleSchema = new mongoose.Schema(
     paymentType: { type: String, enum: ['cash', 'credit'], default: 'cash' },
     amountPaid: { type: Number, required: true, min: 0, default: 0 },
     remainingAmount: { type: Number, required: true, min: 0, default: 0 },
-    payments: [salePaymentFields],
+    payments: [paymentFields],
     // Kept apart from `payments` so everything that adds up payments stays correct.
-    voidedPayments: [{ ...salePaymentFields, ...voidDetailFields }],
+    voidedPayments: [{ ...paymentFields, ...voidDetailFields }],
     manufacturingTotal: { type: Number, required: true, min: 0 },
     // Taken off the whole bill. `sellingTotal` is what the customer pays, after it.
     discount: { type: Number, min: 0, default: 0 },
