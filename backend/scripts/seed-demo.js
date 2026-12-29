@@ -175,6 +175,15 @@ async function seed() {
   await sell('Walk-in customer', [['Bed Sheet King Size', 1], ['Home delivery', 1]], 0);
   await sell('Karim & Sons Wholesale Cloth Merchants', [['Bath Towel Large', 15]], 0, { paymentType: 'credit' });
 
+  const quote = (customer, lines, extra) =>
+    call('POST', '/quotations', token, {
+      ...(customers[customer] ? { customerId: customers[customer]._id } : { customerName: customer }),
+      items: lines.map(([itemName, quantity, unitSellingPrice]) => ({ itemId: items[itemName]._id, quantity, unitSellingPrice })),
+      ...extra,
+    });
+  await quote('Noor Hotel', [['Bed Sheet King Size', 30, 2450], ['Curtain stitching', 12, 650]], { validUntil: daysAgo(-14).slice(0, 10), discount: 1500 });
+  await quote('Mrs. Tariq', [['Bath Towel Small', 6], ['Home delivery', 1]], { validUntil: daysAgo(1).slice(0, 10) });
+
   await call('POST', `/sales/${first._id}/payments`, token, { amount: 12000, note: 'Cash', paidAt: daysAgo(25) });
   await call('POST', `/customers/${customers['Bismillah Store']._id}/payments`, token, { amount: 10000, note: 'Old balance', paidAt: daysAgo(15) });
   await call('POST', '/receipts', token, {

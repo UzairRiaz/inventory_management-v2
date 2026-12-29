@@ -6,18 +6,20 @@ import { Sale } from '../models/Sale.js';
 import { Item } from '../models/Item.js';
 import { Warehouse } from '../models/Warehouse.js';
 import { Customer } from '../models/Customer.js';
+import { Quotation } from '../models/Quotation.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { logActivity } from '../utils/activity.js';
 import { assertNotDeleted } from '../utils/deleted.js';
 import { advanceUsedOn, returnAdvance, useAdvance } from '../utils/dues.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { addCashEntry, voidCashEntries } from '../utils/ledger.js';
+import { buildLines } from '../utils/lines.js';
 import { readMethod } from '../utils/method.js';
 import { createOnce, readClientRequestId } from '../utils/once.js';
 import { containsText, sendList } from '../utils/paging.js';
 import { changeStock } from '../utils/stock.js';
 import { withTransaction } from '../utils/transaction.js';
-import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber, roundQuantity } from '../utils/values.js';
+import { dateOr, dateRange, money, nonNegativeNumber, positiveNumber } from '../utils/values.js';
 import { ACTIVE, actorName, voidDetails } from '../utils/void.js';
 
 const router = Router();
@@ -57,57 +59,17 @@ async function findWarehouse({ organization, warehouseId, session }) {
   return warehouse._id;
 }
 
-/**
- * Prices the requested lines. `previousLines` are the lines already on the sale:
- * they keep the cost they were sold at, so editing an old sale never rewrites its profit.
- * The discount comes off the total, and so off the profit too.
- */
-async function buildSaleLines({ organization, items, previousLines = [], discount = 0, session }) {
-  if (!Array.isArray(items) || items.length === 0) throw badRequest('Add at least one item to the sale');
-
-  const previous = new Map(previousLines.map((line) => [String(line.item), line]));
-  const names = new Map();
-  const lines = [];
-
-  for (const line of items) {
-    const quantity = roundQuantity(line.quantity);
-    if (!line.itemId || !(quantity > 0)) throw badRequest('Each sale line needs an item and a quantity above 0');
-
-    const item = await Item.findOne({ _id: line.itemId, organization }).session(session);
-    if (!item) throw notFound('One of the items was not found');
-    names.set(String(item._id), item.name);
-
-    const before = previous.get(String(item._id));
-    // An old sale can still be edited after one of its items was deleted.
-    if (!before) assertNotDeleted(item);
-    const unitManufacturingPrice = nonNegativeNumber(
-      line.unitManufacturingPrice ?? before?.unitManufacturingPrice ?? item.manufacturingPrice,
-      'Cost price'
-    );
-    const unitSellingPrice = nonNegativeNumber(
-      line.unitSellingPrice ?? before?.unitSellingPrice ?? item.sellingPrice,
-      'Selling price'
-    );
-    const lineManufacturingTotal = money(unitManufacturingPrice * quantity);
-    const lineSellingTotal = money(unitSellingPrice * quantity);
-
-    lines.push({
-      item: item._id,
-      quantity,
-      unitManufacturingPrice,
-      unitSellingPrice,
-      lineManufacturingTotal,
-      lineSellingTotal,
-      lineProfit: money(lineSellingTotal - lineManufacturingTotal),
-    });
+/** Closes the quotation a sale was made from, so that it cannot be sold twice. */
+async function closeQuotation({ organization, quotationId, sale, session }) {
+  const filter = { _id: quotationId, organization };
+  const closed = await Quotation.findOneAndUpdate({ ...filter, ...ACTIVE, sale: null }, { $set: { sale: sale._id } }, { session });
+  if (closed) {
+    sale.quotation = closed._id;
+    return;
   }
-
-  const manufacturingTotal = money(lines.reduce((sum, line) => sum + line.lineManufacturingTotal, 0));
-  const beforeDiscount = money(lines.reduce((sum, line) => sum + line.lineSellingTotal, 0));
-  const taken = money(nonNegativeNumber(discount || 0, 'Discount'));
-  if (taken > beforeDiscount) throw badRequest('The discount cannot be more than the bill');
-  const sellingTotal = money(beforeDiscount - taken);
-  return { lines, names, discount: taken, manufacturingTotal, sellingTotal, profit: money(sellingTotal - manufacturingTotal) };
+  const quotation = await Quotation.findOne(filter).session(session);
+  if (!quotation) throw notFound('Quotation not found');
+  throw badRequest(quotation.sale ? 'This quotation was already sold' : 'This quotation has been cancelled');
 }
 
 const totalPaid = (sale) => money(sale.payments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0));
@@ -236,7 +198,7 @@ async function createSale(req, session) {
     throw badRequest('Choose or add a saved customer to sell on credit');
   }
 
-  const { lines, names, discount, manufacturingTotal, sellingTotal, profit } = await buildSaleLines({
+  const { lines, names, discount, manufacturingTotal, sellingTotal, profit } = await buildLines({
     organization,
     items,
     discount: req.body.discount,
@@ -267,6 +229,8 @@ async function createSale(req, session) {
     profit,
     clientRequestId: readClientRequestId(req),
   });
+
+  if (req.body.quotationId) await closeQuotation({ organization, quotationId: req.body.quotationId, sale, session });
 
   for (const [item, quantity] of fromStock) {
     await changeStock({
@@ -652,7 +616,7 @@ async function updateSale(req, session) {
   }
 
   if (items !== undefined || discount !== undefined) {
-    const { lines, names, ...totals } = await buildSaleLines({
+    const { lines, names, ...totals } = await buildLines({
       organization,
       items:
         items ??
@@ -727,6 +691,9 @@ async function voidSale(req, session) {
     });
   }
   await voidCashEntries({ req, session, ids: sale.payments.map((payment) => payment.ledgerEntry) });
+
+  // The customer may still want it, so the quotation is open again.
+  if (sale.quotation) await Quotation.updateOne({ _id: sale.quotation, sale: sale._id }, { $unset: { sale: 1 } }, { session });
 
   await returnAdvance({ sale, amount: advanceUsedOn(sale), session });
   sale.set({ status: 'void', ...voidDetails(req) });

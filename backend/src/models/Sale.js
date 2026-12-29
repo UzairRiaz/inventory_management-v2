@@ -51,6 +51,8 @@ const saleSchema = new mongoose.Schema(
       ref: 'Customer',
     },
     customerName: { type: String, required: true, trim: true },
+    // The quotation this sale was made from.
+    quotation: { type: mongoose.Schema.Types.ObjectId, ref: 'Quotation' },
     soldAt: { type: Date, required: true, default: Date.now },
     items: { type: [saleLineSchema], validate: [(v) => v.length > 0, 'At least one item is required'] },
     paymentType: { type: String, enum: ['cash', 'credit'], default: 'cash' },
