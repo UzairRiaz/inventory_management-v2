@@ -101,6 +101,7 @@ async function resolvePurchasedItem({ organization, category, itemId, rawMateria
     const item = await Item.findOne({ _id: itemId, organization }).session(session);
     if (!item) throw notFound('Item not found');
     assertNotDeleted(item);
+    if (item.itemType === 'service') throw badRequest(`${item.name} is a service, so it cannot be bought into stock`);
     if ((item.itemType || 'finished_good') !== 'finished_good') throw badRequest('Selected item must be a finished good');
     return item;
   }
@@ -110,7 +111,7 @@ async function resolvePurchasedItem({ organization, category, itemId, rawMateria
   if (existing) {
     if (existing.itemType !== 'raw_material') {
       assertNotDeleted(existing);
-      throw badRequest('An item with this name already exists as a finished good');
+      throw badRequest(`An item with this name already exists as a ${existing.itemType === 'service' ? 'service' : 'finished good'}`);
     }
     // If it was deleted, adding its stock brings it back.
     return existing;

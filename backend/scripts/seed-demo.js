@@ -103,6 +103,10 @@ async function seed() {
     items[name] = await call('POST', '/items', token, { name, manufacturingPrice, sellingPrice, tags, reorderLevel });
   }
 
+  for (const [name, manufacturingPrice, sellingPrice] of [['Curtain stitching', 400, 700], ['Home delivery', 0, 250]]) {
+    items[name] = await call('POST', '/items', token, { name, itemType: 'service', manufacturingPrice, sellingPrice });
+  }
+
   const buy = (itemName, quantity, unitPrice, days, extra = {}) =>
     call('POST', '/purchases', token, {
       warehouseId: shop._id,
@@ -167,7 +171,8 @@ async function seed() {
   await sell('Bismillah Store', [['Cushion Cover Set of 5 Embroidered', 4]], 8, { paymentType: 'credit', amountPaid: 2000 });
   await sell('Rehman Garments', [['Kitchen Cloth Pack', 25, 260]], 5, { paymentType: 'credit' });
   await sell('Madina Home Center', [['Bath Towel Small', 12], ['Pillow Cover Pair', 6]], 2);
-  await sell('Walk-in customer', [['Bed Sheet King Size', 1]], 0);
+  await sell('Noor Hotel', [['Curtain stitching', 6]], 1, { warehouseId: undefined });
+  await sell('Walk-in customer', [['Bed Sheet King Size', 1], ['Home delivery', 1]], 0);
   await sell('Karim & Sons Wholesale Cloth Merchants', [['Bath Towel Large', 15]], 0, { paymentType: 'credit' });
 
   await call('POST', `/sales/${first._id}/payments`, token, { amount: 12000, note: 'Cash', paidAt: daysAgo(25) });

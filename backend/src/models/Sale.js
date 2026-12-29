@@ -41,10 +41,10 @@ const saleSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    // Where the goods came from. Empty when only services were sold.
     warehouse: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Warehouse',
-      required: true,
     },
     customer: {
       type: mongoose.Schema.Types.ObjectId,

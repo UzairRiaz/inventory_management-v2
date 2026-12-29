@@ -29,14 +29,32 @@ function readPaymentType(value) {
   return value;
 }
 
-/** Quantity per item, so a sale with the same item on two lines is handled once. */
-function quantityByItem(lines) {
+/**
+ * What a sale takes from stock: the quantity per item, so an item on two lines is handled
+ * once. Services are left out, because they have no stock to take or give back.
+ */
+async function stockByItem(lines, session) {
+  const services = await Item.find({ _id: { $in: lines.map((line) => line.item) }, itemType: 'service' })
+    .select('_id')
+    .session(session)
+    .lean();
+  const isService = new Set(services.map((item) => String(item._id)));
   const totals = new Map();
   for (const line of lines) {
     const key = String(line.item);
+    if (isService.has(key)) continue;
     totals.set(key, (totals.get(key) || 0) + Number(line.quantity || 0));
   }
   return totals;
+}
+
+/** The warehouse goods are sold from. */
+async function findWarehouse({ organization, warehouseId, session }) {
+  if (!warehouseId) throw badRequest('Select a warehouse');
+  const warehouse = await Warehouse.findOne({ _id: warehouseId, organization }).session(session);
+  if (!warehouse) throw notFound('Warehouse not found');
+  assertNotDeleted(warehouse);
+  return warehouse._id;
 }
 
 /**
@@ -177,7 +195,7 @@ const withNames = (query) =>
   query
     .populate('warehouse', 'name')
     .populate('customer', 'name email phone')
-    .populate('items.item', 'name sku');
+    .populate('items.item', 'name sku itemType');
 
 const LIST_FILTERS = {
   cash: { paymentType: 'cash' },
@@ -208,10 +226,6 @@ async function createSale(req, session) {
   const { warehouseId, customerId, customerName, items, soldAt, amountPaid } = req.body;
   const paymentType = readPaymentType(req.body.paymentType ?? 'cash');
 
-  const warehouse = await Warehouse.findOne({ _id: warehouseId, organization }).session(session);
-  if (!warehouse) throw notFound('Warehouse not found');
-  assertNotDeleted(warehouse);
-
   let customer = null;
   if (customerId) {
     customer = await Customer.findOne({ _id: customerId, organization }).session(session);
@@ -229,13 +243,16 @@ async function createSale(req, session) {
     session,
   });
 
+  const fromStock = await stockByItem(lines, session);
+  const warehouse = fromStock.size > 0 ? await findWarehouse({ organization, warehouseId, session }) : undefined;
+
   const paid = paymentType === 'cash' ? sellingTotal : money(nonNegativeNumber(amountPaid ?? 0, 'Amount paid'));
   if (paid > sellingTotal) throw badRequest('Amount paid cannot be more than the sale total');
 
   const date = dateOr(soldAt, new Date());
   const sale = new Sale({
     organization,
-    warehouse: warehouse._id,
+    warehouse,
     customer: customer?._id,
     customerName: customer?.name || customerName,
     soldAt: date,
@@ -251,10 +268,10 @@ async function createSale(req, session) {
     clientRequestId: readClientRequestId(req),
   });
 
-  for (const [item, quantity] of quantityByItem(lines)) {
+  for (const [item, quantity] of fromStock) {
     await changeStock({
       organization,
-      warehouse: warehouse._id,
+      warehouse,
       item,
       itemName: names.get(item),
       delta: -quantity,
@@ -295,7 +312,6 @@ async function createSale(req, session) {
 
 router.post('/', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
-    if (!req.body.warehouseId) throw badRequest('Select a warehouse');
     if (!req.body.customerId && !String(req.body.customerName || '').trim()) {
       throw badRequest('Select a customer or enter a customer name');
     }
@@ -330,11 +346,18 @@ router.get('/profit/summary', requireRoles('admin', 'manager'), async (req, res,
     const soldAt = dateRange(req.query);
     if (soldAt) match.soldAt = soldAt;
 
+    // Deleted services too: they still count in the sales they were part of.
+    const services = await Item.find(withTenantFilter(req, { itemType: 'service' })).distinct('_id');
+    const serviceLines = { $filter: { input: '$items', cond: { $in: ['$$this.item', services] } } };
+
     const summary = await Sale.aggregate([
       { $match: match },
       {
         $group: {
           _id: null,
+          // Before the discount, which is taken off the whole bill and not off a line.
+          servicesTotal: { $sum: { $sum: { $map: { input: serviceLines, in: '$$this.lineSellingTotal' } } } },
+          discountTotal: { $sum: '$discount' },
           manufacturingTotal: { $sum: '$manufacturingTotal' },
           sellingTotal: { $sum: '$sellingTotal' },
           profit: { $sum: '$profit' },
@@ -344,6 +367,8 @@ router.get('/profit/summary', requireRoles('admin', 'manager'), async (req, res,
     ]);
 
     const data = summary[0] || {
+      servicesTotal: 0,
+      discountTotal: 0,
       manufacturingTotal: 0,
       sellingTotal: 0,
       profit: 0,
@@ -639,8 +664,12 @@ async function updateSale(req, session) {
     });
 
     // Only the difference moves, so unchanged lines never fail a stock check.
-    const before = quantityByItem(sale.items);
-    const after = quantityByItem(lines);
+    const before = await stockByItem(sale.items, session);
+    const after = await stockByItem(lines, session);
+    // Goods added to a sale that only had services until now.
+    if (after.size > 0 && !sale.warehouse) {
+      sale.warehouse = await findWarehouse({ organization, warehouseId: req.body.warehouseId, session });
+    }
     for (const item of new Set([...before.keys(), ...after.keys()])) {
       const delta = (before.get(item) || 0) - (after.get(item) || 0);
       await changeStock({
@@ -687,7 +716,7 @@ async function voidSale(req, session) {
     throw badRequest('A customer payment covers this sale. Cancel that payment first, then cancel the sale.');
   }
 
-  for (const [item, quantity] of quantityByItem(sale.items)) {
+  for (const [item, quantity] of await stockByItem(sale.items, session)) {
     await changeStock({
       organization: sale.organization,
       warehouse: sale.warehouse,
