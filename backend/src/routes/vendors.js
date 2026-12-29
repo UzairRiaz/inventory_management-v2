@@ -5,6 +5,8 @@ import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { Vendor } from '../models/Vendor.js';
 import { logActivity } from '../utils/activity.js';
 import { NOT_DELETED, refuseDeleted } from '../utils/deleted.js';
+import { settleSuppliers } from '../utils/suppliers.js';
+import { withTransaction } from '../utils/transaction.js';
 
 const router = Router();
 
@@ -62,6 +64,9 @@ router.put('/:vendorId', requireRoles('admin', 'manager'), async (req, res, next
     if (!vendor) {
       return res.status(404).json({ message: 'Vendor not found' });
     }
+
+    // With a new name, older purchases typed with that name can count for them.
+    if (vendor.advance > 0) await withTransaction((session) => settleSuppliers(vendor.organization, session));
 
     await logActivity(req, 'VENDOR_UPDATE', 'Vendor', vendor._id, { name: vendor.name });
 

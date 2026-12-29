@@ -29,7 +29,7 @@ export default function Home() {
                 <div className="balance-sub">{toReceive.customers ? `from ${plural(toReceive.customers, 'customer')}` : 'Nobody owes you'}</div>
               </Link>
               {toPay ? (
-                <Link className="balance" to="/org/purchases?show=unpaid">
+                <Link className="balance" to="/org/suppliers">
                   <div className="balance-label">To pay suppliers</div>
                   <div className="balance-amount">{formatMoney(toPay.total)}</div>
                 </Link>

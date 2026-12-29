@@ -58,14 +58,16 @@ export function CustomerSheet({ customer, name = '', onClose, onSaved }) {
 }
 
 /**
- * Chooses a customer. With `allowWalkIn` a name can be used once without saving it,
- * and `owing` lists the customers who owe something first.
+ * Chooses a customer. With `allowWalkIn` a name can be used once without saving it, for this
+ * `paper` only. A quotation needs a name, so it offers no nameless walk-in customer.
+ * `owing` lists the customers who owe something first.
  */
-export function CustomerPicker({ allowWalkIn, owing, onPick, onClose }) {
+export function CustomerPicker({ allowWalkIn, paper = 'sale', owing, onPick, onClose }) {
   const query = useGet('/customers/balances');
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const typed = search.trim();
+  const canWalkIn = allowWalkIn && (paper === 'sale' || typed);
 
   const pick = (customer) => {
     onPick(customer);
@@ -84,11 +86,11 @@ export function CustomerPicker({ allowWalkIn, owing, onPick, onClose }) {
           const known = customers.some((row) => row.customerId && sameText(row.name, typed));
           return (
             <>
-              {allowWalkIn || (typed && !known && !owing) ? (
+              {canWalkIn || (typed && !known && !owing) ? (
                 <List>
-                  {allowWalkIn ? (
+                  {canWalkIn ? (
                     <Row
-                      title={typed ? `Use “${typed}” for this sale only` : 'Walk-in customer'}
+                      title={typed ? `Use “${typed}” for this ${paper} only` : 'Walk-in customer'}
                       sub="Not saved in your customer list"
                       onClick={() => pick({ name: typed || 'Walk-in customer', walkIn: true })}
                     />

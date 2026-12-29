@@ -14,7 +14,7 @@ import PaymentSheet from './PaymentSheet';
 function purpose({ atSale, parts }) {
   if (atSale) return 'With the sale';
   if (parts.length > 1) return `Split over ${parts.length}`;
-  return { opening: 'Old balance', advance: 'Advance' }[parts[0].kind] || 'Credit sale';
+  return { opening: 'Old balance', entry: 'Debit entry', advance: 'Advance' }[parts[0].kind] || 'Credit sale';
 }
 
 export default function Payments() {

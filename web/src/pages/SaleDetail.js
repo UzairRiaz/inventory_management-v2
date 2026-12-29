@@ -1,17 +1,17 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { ErrorNote, Loaded } from '../components/Feedback';
+import { DownloadButton } from '../components/Download';
+import { Loaded } from '../components/Feedback';
 import { Field, MethodField, MoneyInput, TextInput } from '../components/Form';
-import { Icon } from '../components/Icon';
 import { Page } from '../components/Layout';
+import { SavedLines } from '../components/Lines';
 import { Facts, List, Row } from '../components/List';
 import { FormSheet, VoidSheet } from '../components/Sheet';
 import { useGet, useSave } from '../data';
 import { isService } from '../stock';
 import { formatDate, formatDateTime } from '../utils/dates';
-import { downloadFile } from '../utils/download';
-import { billNumber, formatMoney, formatNumber, money, unusualMethod } from '../utils/format';
+import { billNumber, formatMoney, unusualMethod } from '../utils/format';
 import PaymentSheet from './PaymentSheet';
 
 /** For old credit sales to a name that was never saved as a customer. */
@@ -37,33 +37,17 @@ function SalePaymentSheet({ sale, onClose }) {
 function BillButton({ sale }) {
   const { api, user } = useAuth();
   const customerId = sale.customer?._id;
-  const [state, setState] = useState('ready');
-
-  const download = async () => {
-    setState('busy');
-    try {
-      // Loaded on the first bill, so that opening the app stays fast.
-      const [{ createBill }, shop, account] = await Promise.all([
-        import('../bill'),
-        api.get('/shop'),
-        customerId ? api.get(`/customers/${customerId}/account`) : null,
-      ]);
-      const bill = await createBill({ sale, account, shop: { ...shop, name: shop.name || user.organizationName || 'Bill' } });
-      downloadFile(bill, `Bill ${billNumber(sale)} ${sale.customer?.name || sale.customerName}.pdf`);
-      setState('ready');
-    } catch {
-      setState('failed');
-    }
+  const make = async () => {
+    // Loaded on the first bill, so that opening the app stays fast.
+    const [{ createBill }, shop, account] = await Promise.all([
+      import('../bill'),
+      api.get('/shop'),
+      customerId ? api.get(`/customers/${customerId}/account`) : null,
+    ]);
+    const file = await createBill({ sale, account, shop: { ...shop, name: shop.name || user.organizationName || 'Bill' } });
+    return { file, name: `Bill ${billNumber(sale)} ${sale.customer?.name || sale.customerName}.pdf` };
   };
-
-  return (
-    <>
-      <button type="button" className="btn" onClick={download} disabled={state === 'busy'}>
-        <Icon name="download" size={18} />{state === 'busy' ? 'Preparing…' : 'Download bill'}
-      </button>
-      {state === 'failed' ? <ErrorNote message="The bill could not be made. Check your connection and try again." /> : null}
-    </>
-  );
+  return <DownloadButton label="Download bill" make={make} />;
 }
 
 function paymentLine({ fromAdvance, receivedBy, method, note }) {
@@ -101,22 +85,7 @@ function SaleView({ sale }) {
 
       {!isVoid ? <BillButton sale={sale} /> : null}
 
-      <List title="Items">
-        {sale.items.map((line) => (
-          <Row
-            key={line.item?._id}
-            title={line.item?.name || 'Item'}
-            sub={`${formatNumber(line.quantity)} × ${formatMoney(line.unitSellingPrice)}`}
-            end={formatMoney(line.lineSellingTotal)}
-          />
-        ))}
-        {sale.discount > 0 ? (
-          <>
-            <Row title="Discount" sub={`From ${formatMoney(money(sale.sellingTotal + sale.discount))}`} end={`− ${formatMoney(sale.discount)}`} />
-            <div className="line-total"><span>Total</span><span>{formatMoney(sale.sellingTotal)}</span></div>
-          </>
-        ) : null}
-      </List>
+      <SavedLines record={sale} />
 
       {sale.payments.length > 0 ? (
         <List title="Payments">
@@ -138,6 +107,7 @@ function SaleView({ sale }) {
           ['Date', formatDateTime(sale.soldAt)],
           ['Warehouse', sale.warehouse?.name],
           ['Customer', customerId ? <Link className="link-btn" to={`/org/customers/${customerId}`}>Open account</Link> : 'Not saved'],
+          ['Quotation', sale.quotation && <Link className="link-btn" to={`/org/quotations/${sale.quotation}`}>Open quotation</Link>],
           ['Cost', sale.manufacturingTotal !== undefined && formatMoney(sale.manufacturingTotal)],
           ['Profit', sale.profit !== undefined && formatMoney(sale.profit)],
           ['Cancelled', isVoid && `${formatDate(sale.voidedAt)} by ${sale.voidedBy}`],

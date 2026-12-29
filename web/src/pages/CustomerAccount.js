@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { withParams } from '../api';
 import { useAuth } from '../auth/AuthContext';
+import { EntrySheet } from '../components/EntrySheet';
 import { Empty, Loaded, useToast } from '../components/Feedback';
 import { Icon } from '../components/Icon';
 import { Page, useGoBack } from '../components/Layout';
@@ -21,8 +22,10 @@ const SHARED_LINES = 15;
 function statementText({ customer, lines, startingBalance, total, shop }) {
   const shown = lines.slice(-SHARED_LINES);
   const before = lines.length > shown.length ? lines[lines.length - shown.length - 1].balance : startingBalance;
-  const amounts = ({ charge, paid }) =>
-    [charge > 0 && `sale ${formatMoney(charge)}`, paid > 0 && `paid ${formatMoney(paid)}`].filter(Boolean).join(', ');
+  const amounts = ({ kind, description, charge, paid }) => {
+    if (kind === 'entry') return `${description}, ${charge > 0 ? `${formatMoney(charge)} added` : `${formatMoney(paid)} taken off`}`;
+    return [charge > 0 && `sale ${formatMoney(charge)}`, paid > 0 && `paid ${formatMoney(paid)}`].filter(Boolean).join(', ');
+  };
   return [
     `Statement for ${customer.name}`,
     shop && `From ${shop}, ${formatDate(new Date())}`,
@@ -96,10 +99,27 @@ function AccountView({ account }) {
         <button type="button" className="btn small" onClick={share}><Icon name="share" size={18} />Statement</button>
       </div>
 
+      {canManage && !customer.deletedAt ? (
+        <Link className="btn block" to={`/org/entries/new?customer=${customer._id}`}>Debit or credit entry</Link>
+      ) : null}
+
       {lines.length === 0 ? <Empty title="No sales or payments yet" /> : (
         <List title="Account history">
-          {shown.map((line) =>
-            line.kind === 'sale' ? (
+          {shown.map((line) => {
+            if (line.kind === 'entry') {
+              const isDebit = line.type === 'debit';
+              return (
+                <Row
+                  key={line.id}
+                  onClick={() => setOpen(line)}
+                  title={line.description}
+                  sub={`${formatDate(line.date)} · ${isDebit ? 'Debit' : 'Credit'}`}
+                  end={isDebit ? formatMoney(line.charge) : <span className="good-text">− {formatMoney(line.paid)}</span>}
+                  endSub={formatBalance(line.balance)}
+                />
+              );
+            }
+            return line.kind === 'sale' ? (
               <Row
                 key={line.id}
                 to={`/org/sales/${line.id}`}
@@ -117,8 +137,8 @@ function AccountView({ account }) {
                 end={<span className="good-text">− {formatMoney(line.paid)}</span>}
                 endSub={formatBalance(line.balance)}
               />
-            )
-          )}
+            );
+          })}
         </List>
       )}
       {newestFirst.length > shown.length ? <button type="button" className="btn block" onClick={() => setShowAll(true)}>Show all history</button> : null}
@@ -141,6 +161,15 @@ function AccountView({ account }) {
 
       {open === 'edit' ? <CustomerSheet customer={customer} onClose={() => setOpen(null)} /> : null}
       {open === 'delete' ? <DeleteSheet kind="customer" record={customer} onClose={() => setOpen(null)} onDone={goBack} /> : null}
+      {open?.kind === 'entry' ? (
+        <EntrySheet
+          entry={{ ...open, amount: open.charge || open.paid }}
+          path={`/entries/${open.id}/void`}
+          moneyLabel="Money given"
+          effect={`${customer.name} ${open.type === 'debit' ? 'no longer owes this amount' : 'owes this amount again'}.`}
+          onClose={() => setOpen(null)}
+        />
+      ) : null}
       {open?.kind === 'payment' ? (
         <PaymentSheet
           payment={{ ...open, amount: open.paid, customer: customer._id, customerName: customer.name }}

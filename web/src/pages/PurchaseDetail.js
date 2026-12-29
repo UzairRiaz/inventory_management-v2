@@ -96,9 +96,9 @@ function PurchaseView({ purchase }) {
             <Row
               key={payment._id}
               title={formatDateTime(payment.paidAt)}
-              sub={[payment.recordedBy && `Recorded by ${payment.recordedBy}`, unusualMethod(payment.method), payment.note].filter(Boolean).join(' · ')}
+              sub={payment.fromAdvance ? 'From the supplier’s account' : [payment.recordedBy && `Recorded by ${payment.recordedBy}`, unusualMethod(payment.method), payment.note].filter(Boolean).join(' · ')}
               end={formatMoney(payment.amount)}
-              onClick={isVoid ? undefined : () => setOpen({ payment })}
+              onClick={isVoid || payment.fromAdvance ? undefined : () => setOpen({ payment })}
             />
           ))}
         </List>
@@ -118,7 +118,7 @@ function PurchaseView({ purchase }) {
           title="Cancel purchase"
           path={`/purchases/${purchase._id}/void`}
           send={api.post}
-          effect={`${formatNumber(purchase.quantity)} units leave stock and the money paid goes back into your totals.`}
+          effect={`${formatNumber(purchase.quantity)} units leave stock and the money paid goes back into your totals.${purchase.payments.some((payment) => payment.fromAdvance) ? ' What came from the supplier’s account goes back there.' : ''}`}
           message="Purchase cancelled"
           onClose={close}
         />

@@ -73,6 +73,8 @@ function EntrySheet({ entry, onClose }) {
 function sourceLink(entry) {
   if (entry.linkedSale) return `/org/sales/${entry.linkedSale}`;
   if (entry.linkedPurchase) return `/org/purchases/${entry.linkedPurchase}`;
+  if (entry.linkedCustomer) return `/org/customers/${entry.linkedCustomer}`;
+  if (entry.linkedVendor) return `/org/suppliers/account?id=${entry.linkedVendor}`;
   return null;
 }
 
@@ -98,7 +100,7 @@ function EntryDetails({ entry, onEdit, onClose }) {
           ['Reason', entry.voidReason],
         ]}
       />
-      {entry.automatic ? <p className="hint">This entry was made by the app. To correct it, change the sale, payment or purchase it came from.</p> : null}
+      {entry.automatic ? <p className="hint">This entry was made by the app. To correct it, change the sale, payment, purchase or account entry it came from.</p> : null}
       {link ? (
         <button
           type="button"
@@ -108,7 +110,7 @@ function EntryDetails({ entry, onEdit, onClose }) {
             onClose();
           }}
         >
-          Open {entry.linkedSale ? 'sale' : 'purchase'}
+          Open {(entry.linkedSale && 'sale') || (entry.linkedPurchase && 'purchase') || (entry.linkedVendor ? 'supplier' : 'customer')}
         </button>
       ) : null}
       {canChange ? (

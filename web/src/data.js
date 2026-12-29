@@ -27,12 +27,13 @@ export function useGet(path) {
   return useQuery({ queryKey: [path], queryFn: () => api.get(path), enabled: Boolean(path) });
 }
 
-/** Loads a long list in pages. `rows` holds everything loaded so far. */
+/** Loads a long list in pages. `data` holds everything loaded so far. Pass null to load nothing. */
 export function usePages(path) {
   const { api } = useAuth();
   const query = useInfiniteQuery({
     queryKey: ['pages', path],
     queryFn: ({ pageParam }) => api.get(withParams(path, { limit: PAGE_SIZE, page: pageParam })),
+    enabled: Boolean(path),
     initialPageParam: 1,
     getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });

@@ -73,6 +73,7 @@ const KINDS = {
     async refuseIfUsed({ _id, organization, name }, session) {
       const row = (await supplierBalances(organization, session)).find((supplier) => String(supplier.vendorId) === String(_id));
       if (row.owed > 0) throw badRequest(`You still owe ${name} ${rupees(row.owed)}.`);
+      if (row.owed < 0) throw badRequest(`You still have an advance of ${rupees(-row.owed)} with ${name}.`);
     },
   },
 };

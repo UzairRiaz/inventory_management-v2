@@ -13,6 +13,8 @@ const vendorSchema = new mongoose.Schema(
     phone: { type: String, trim: true },
     email: { type: String, trim: true, lowercase: true },
     address: { type: String, trim: true },
+    // What we gave or are owed above what we owe. The next unpaid purchase uses it.
+    advance: { type: Number, default: 0, min: 0 },
     isActive: { type: Boolean, default: true },
     ...deletedFields,
   },
