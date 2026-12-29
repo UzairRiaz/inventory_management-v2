@@ -11,6 +11,7 @@ const EVERYONE = [
   ['plus', 'Tap ＋ to start', 'New sales and payments are one tap away, at the bottom of the screen.'],
   ['payment', 'One payment for many bills', 'Enter what the customer gave you. It clears the oldest bills first.'],
   ['download', 'PDF bills', 'Open any sale and tap Download bill.'],
+  ['note', 'Quotations', 'Tap ＋ and New quotation to offer prices. When the customer agrees, tap Make sale.'],
 ];
 const MANAGERS = [
   ['sales', 'Sell services too', 'Open Stock, tap Add item and choose Service, for work such as repair or delivery. It needs no stock.'],

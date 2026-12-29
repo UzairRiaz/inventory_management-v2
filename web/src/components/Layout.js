@@ -18,6 +18,10 @@ const MAIN = [
 export function menuFor({ canManage, isAdmin }) {
   const groups = [
     {
+      title: 'Selling',
+      items: [{ to: '/org/quotations', label: 'Quotations', icon: 'note' }],
+    },
+    {
       title: 'Money',
       items: [
         { to: '/org/payments', label: 'Payments received', icon: 'payment' },
@@ -58,6 +62,7 @@ function NewSheet({ onClose }) {
   const go = (path) => navigate(path, { replace: true });
   const actions = [
     ['/org/sales/new', 'New sale', 'sales'],
+    ['/org/quotations/new', 'New quotation', 'note'],
     ['/org/payments/new', 'Receive payment', 'payment'],
     canManage && ['/org/purchases/new', 'New purchase', 'purchase'],
     canManage && ['/org/closing', 'Close the day', 'check'],

@@ -18,6 +18,9 @@ import Payments from './pages/Payments';
 import PurchaseDetail from './pages/PurchaseDetail';
 import NewPurchase from './pages/PurchaseForm';
 import Purchases from './pages/Purchases';
+import QuotationDetail from './pages/QuotationDetail';
+import { EditQuotation, NewQuotation } from './pages/QuotationForm';
+import Quotations from './pages/Quotations';
 import ReceivePayment from './pages/ReceivePayment';
 import Reports from './pages/Reports';
 import SaleDetail from './pages/SaleDetail';
@@ -100,6 +103,10 @@ function AppRoutes() {
         <Route path="sales/new" element={<NewSale />} />
         <Route path="sales/:id" element={<SaleDetail />} />
         <Route path="sales/:id/edit" element={manager(<EditSale />)} />
+        <Route path="quotations" element={<Quotations />} />
+        <Route path="quotations/new" element={<NewQuotation />} />
+        <Route path="quotations/:id" element={<QuotationDetail />} />
+        <Route path="quotations/:id/edit" element={manager(<EditQuotation />)} />
         <Route path="customers" element={<Customers />} />
         <Route path="customers/unsaved" element={<UnsavedCustomer />} />
         <Route path="customers/:id" element={<CustomerAccount />} />

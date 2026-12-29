@@ -35,7 +35,11 @@ async function createPen(pdf) {
   };
 
   const widthOf = (text, size, bold) => {
-    if (hasLetters(text)) return fonts[bold ? 'bold' : 'normal'].widthOfTextAtSize(text, size);
+    if (hasLetters(text)) {
+      // Letter by letter, because pairs such as "TA" are measured closer together than they are drawn.
+      const font = fonts[bold ? 'bold' : 'normal'];
+      return [...String(text)].reduce((sum, letter) => sum + font.widthOfTextAtSize(letter, size), 0);
+    }
     canvas.font = canvasFont(size, bold);
     return canvas.measureText(text).width;
   };
@@ -100,7 +104,7 @@ async function createPen(pdf) {
 }
 
 /** The top of the first page. A letterhead would replace this. Returns where the bill continues. */
-async function drawHeader(pen, page, { shop }) {
+async function drawHeader(pen, page, { shop, heading }) {
   let y = 60;
   for (const line of pen.wrap(shop.name, 380, 20, true)) {
     await pen.write(page, line, { x: LEFT, y, size: 20, bold: true });
@@ -112,21 +116,20 @@ async function drawHeader(pen, page, { shop }) {
     y += 14;
   }
   y += 7;
-  await pen.write(page, 'BILL', { x: RIGHT, y: 60, size: 20, bold: true, color: MUTED, align: 'right' });
+  await pen.write(page, heading.toUpperCase(), { x: RIGHT, y: 60, size: 20, bold: true, color: MUTED, align: 'right' });
   pen.rule(page, y - 8);
   return y + 14;
 }
 
-async function drawDetails(pen, page, { sale, y }) {
-  await pen.write(page, 'Bill to', { x: LEFT, y, size: 9, color: MUTED });
+async function drawDetails(pen, page, { customer, facts, y }) {
+  await pen.write(page, customer.label, { x: LEFT, y, size: 9, color: MUTED });
   let left = y + 16;
-  for (const line of pen.wrap(sale.customer?.name || sale.customerName, 300, 12, true)) {
+  for (const line of pen.wrap(customer.name, 300, 12, true)) {
     await pen.write(page, line, { x: LEFT, y: left, size: 12, bold: true });
     left += 16;
   }
-  await pen.write(page, sale.customer?.phone, { x: LEFT, y: left, color: MUTED });
+  await pen.write(page, customer.phone, { x: LEFT, y: left, color: MUTED });
 
-  const facts = [['Bill no.', billNumber(sale)], ['Date', formatFullDate(sale.soldAt)]];
   for (const [index, [label, value]] of facts.entries()) {
     await pen.write(page, label, { x: 400, y: y + 16 * index, color: MUTED });
     await pen.write(page, value, { x: RIGHT, y: y + 16 * index, bold: true, align: 'right' });
@@ -145,14 +148,15 @@ async function drawColumnNames(pen, page, y) {
   return y + 25;
 }
 
+const discountRows = ({ sellingTotal, discount }) =>
+  discount > 0 ? [['Subtotal', money(sellingTotal + discount)], ['Discount', -discount]] : [];
+
 /**
- * The figures at the end, as [label, amount, bold]. They stay the same when an old bill is
+ * The figures at the end of a bill, as [label, amount, bold]. They stay the same when an old bill is
  * printed again. Only the last line then says what the customer owes today.
  */
 function totalsOf({ sale, account }) {
-  const rows = [];
-  if (sale.discount > 0) rows.push(['Subtotal', money(sale.sellingTotal + sale.discount)], ['Discount', -sale.discount]);
-  rows.push(['Total', sale.sellingTotal, true]);
+  const rows = [...discountRows(sale), ['Total', sale.sellingTotal, true]];
 
   const balances = account && balancesAtSale(account.statement, sale._id);
   if (!balances) {
@@ -171,19 +175,22 @@ function totalsOf({ sale, account }) {
   return rows;
 }
 
-/** Makes the customer's bill for a sale. It never includes cost or profit. */
-export async function createBill({ sale, shop, account }) {
+/**
+ * Draws a paper for a customer: the shop, the items with their prices, and the totals.
+ * It never includes cost or profit.
+ */
+async function createPaper({ heading, number, customer, facts, items, totals, note, shop }) {
   const pdf = await PDFDocument.create();
-  pdf.setTitle(`Bill ${billNumber(sale)}`);
+  pdf.setTitle(`${heading} ${number}`);
   const pen = await createPen(pdf);
   const addPage = () => pdf.addPage([PAGE.width, PAGE.height]);
 
   let page = addPage();
-  let y = await drawHeader(pen, page, { shop });
-  y = await drawDetails(pen, page, { sale, y });
+  let y = await drawHeader(pen, page, { shop, heading });
+  y = await drawDetails(pen, page, { customer, facts, y });
   y = await drawColumnNames(pen, page, y);
 
-  for (const [index, line] of sale.items.entries()) {
+  for (const [index, line] of items.entries()) {
     const names = pen.wrap(line.item?.name || 'Item', ITEM_WIDTH, 10);
     if (y + names.length * 14 > BOTTOM) {
       page = addPage();
@@ -201,8 +208,7 @@ export async function createBill({ sale, shop, account }) {
     y += 11;
   }
 
-  const totals = totalsOf({ sale, account });
-  const notes = shop.billNote ? pen.wrap(shop.billNote, RIGHT - LEFT, 10) : [];
+  const notes = note ? pen.wrap(note, RIGHT - LEFT, 10) : [];
   if (y + totals.length * 20 + notes.length * 14 + 24 > BOTTOM) {
     page = addPage();
     y = 60;
@@ -223,8 +229,39 @@ export async function createBill({ sale, shop, account }) {
   const pages = pdf.getPages();
   if (pages.length > 1) {
     for (const [index, each] of pages.entries()) {
-      await pen.write(each, `Bill ${billNumber(sale)}, page ${index + 1} of ${pages.length}`, { x: RIGHT, y: PAGE.height - 32, size: 9, color: MUTED, align: 'right' });
+      await pen.write(each, `${heading} ${number}, page ${index + 1} of ${pages.length}`, { x: RIGHT, y: PAGE.height - 32, size: 9, color: MUTED, align: 'right' });
     }
   }
   return new Blob([await pdf.save()], { type: 'application/pdf' });
 }
+
+const customerOf = (record, label) => ({ label, name: record.customer?.name || record.customerName, phone: record.customer?.phone });
+
+/** Makes the customer's bill for a sale. */
+export const createBill = ({ sale, shop, account }) =>
+  createPaper({
+    heading: 'Bill',
+    number: billNumber(sale),
+    customer: customerOf(sale, 'Bill to'),
+    facts: [['Bill no.', billNumber(sale)], ['Date', formatFullDate(sale.soldAt)]],
+    items: sale.items,
+    totals: totalsOf({ sale, account }),
+    note: shop.billNote,
+    shop,
+  });
+
+/** Makes the paper with the prices offered to a customer. The note for bills is about goods already sold, so it is left out. */
+export const createQuotation = ({ quotation, shop }) =>
+  createPaper({
+    heading: 'Quotation',
+    number: billNumber(quotation),
+    customer: customerOf(quotation, 'Quotation for'),
+    facts: [
+      ['Quotation no.', billNumber(quotation)],
+      ['Date', formatFullDate(quotation.quotedAt)],
+      ...(quotation.validUntil ? [['Valid until', formatFullDate(quotation.validUntil)]] : []),
+    ],
+    items: quotation.items,
+    totals: [...discountRows(quotation), ['Total', quotation.sellingTotal, true]],
+    shop,
+  });
