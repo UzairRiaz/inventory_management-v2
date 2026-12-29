@@ -64,6 +64,7 @@ function NewSheet({ onClose }) {
     ['/org/sales/new', 'New sale', 'sales'],
     ['/org/quotations/new', 'New quotation', 'note'],
     ['/org/payments/new', 'Receive payment', 'payment'],
+    canManage && ['/org/entries/new', 'Debit or credit entry', 'book'],
     canManage && ['/org/purchases/new', 'New purchase', 'purchase'],
     canManage && ['/org/closing', 'Close the day', 'check'],
     ['/org/stock/adjust', canManage ? 'Adjust stock' : 'Request stock change', 'stock'],

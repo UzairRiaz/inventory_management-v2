@@ -7,10 +7,10 @@ import { Icon } from '../components/Icon';
 import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
-import { BringBack, DeleteSheet } from '../components/Sheet';
+import { BringBack, DeleteSheet, Sheet, VoidSheet } from '../components/Sheet';
 import { useGet } from '../data';
-import { formatDate } from '../utils/dates';
-import { formatBalance, formatMoney, unusualMethod, whatsAppLink } from '../utils/format';
+import { formatDate, formatDateTime } from '../utils/dates';
+import { formatBalance, formatMoney, methodName, unusualMethod, whatsAppLink } from '../utils/format';
 import { joinPaymentsAtSale } from '../utils/statement';
 import PaymentSheet from './PaymentSheet';
 import { SaleRow } from './Sales';
@@ -21,8 +21,10 @@ const SHARED_LINES = 15;
 function statementText({ customer, lines, startingBalance, total, shop }) {
   const shown = lines.slice(-SHARED_LINES);
   const before = lines.length > shown.length ? lines[lines.length - shown.length - 1].balance : startingBalance;
-  const amounts = ({ charge, paid }) =>
-    [charge > 0 && `sale ${formatMoney(charge)}`, paid > 0 && `paid ${formatMoney(paid)}`].filter(Boolean).join(', ');
+  const amounts = ({ kind, description, charge, paid }) => {
+    if (kind === 'entry') return `${description}, ${charge > 0 ? `${formatMoney(charge)} added` : `${formatMoney(paid)} taken off`}`;
+    return [charge > 0 && `sale ${formatMoney(charge)}`, paid > 0 && `paid ${formatMoney(paid)}`].filter(Boolean).join(', ');
+  };
   return [
     `Statement for ${customer.name}`,
     shop && `From ${shop}, ${formatDate(new Date())}`,
@@ -36,6 +38,43 @@ function statementText({ customer, lines, startingBalance, total, shop }) {
   ]
     .filter((line) => typeof line === 'string')
     .join('\n');
+}
+
+/** Details of a debit or credit, with Cancel for managers. */
+function EntrySheet({ entry, customer, onClose }) {
+  const { api, canManage } = useAuth();
+  const [voiding, setVoiding] = useState(false);
+  const isDebit = entry.type === 'debit';
+  return (
+    <Sheet title={isDebit ? 'Debit' : 'Credit'} onClose={onClose}>
+      <Facts
+        items={[
+          ['Amount', formatMoney(entry.charge || entry.paid)],
+          ['For', entry.description],
+          ['Still due', entry.due > 0 && entry.due < entry.charge && formatMoney(entry.due)],
+          ['Money given', entry.method && methodName(entry.method)],
+          ['Date', formatDateTime(entry.date)],
+          ['Added by', entry.addedBy],
+        ]}
+      />
+      {canManage ? <button type="button" className="btn danger-text" onClick={() => setVoiding(true)}>Cancel entry</button> : null}
+      {voiding ? (
+        <VoidSheet
+          title="Cancel entry"
+          path={`/entries/${entry.id}/void`}
+          send={api.post}
+          effect={
+            isDebit
+              ? `${customer.name} no longer owes this amount.${entry.method ? ' The money given also leaves the cash book.' : ''}`
+              : `${customer.name} owes this amount again.`
+          }
+          message="Entry cancelled"
+          onClose={() => setVoiding(false)}
+          onDone={onClose}
+        />
+      ) : null}
+    </Sheet>
+  );
 }
 
 function AccountView({ account }) {
@@ -96,10 +135,27 @@ function AccountView({ account }) {
         <button type="button" className="btn small" onClick={share}><Icon name="share" size={18} />Statement</button>
       </div>
 
+      {canManage && !customer.deletedAt ? (
+        <Link className="btn block" to={`/org/entries/new?customer=${customer._id}`}>Debit or credit entry</Link>
+      ) : null}
+
       {lines.length === 0 ? <Empty title="No sales or payments yet" /> : (
         <List title="Account history">
-          {shown.map((line) =>
-            line.kind === 'sale' ? (
+          {shown.map((line) => {
+            if (line.kind === 'entry') {
+              const isDebit = line.type === 'debit';
+              return (
+                <Row
+                  key={line.id}
+                  onClick={() => setOpen(line)}
+                  title={line.description}
+                  sub={`${formatDate(line.date)} · ${isDebit ? 'Debit' : 'Credit'}`}
+                  end={isDebit ? formatMoney(line.charge) : <span className="good-text">− {formatMoney(line.paid)}</span>}
+                  endSub={formatBalance(line.balance)}
+                />
+              );
+            }
+            return line.kind === 'sale' ? (
               <Row
                 key={line.id}
                 to={`/org/sales/${line.id}`}
@@ -117,8 +173,8 @@ function AccountView({ account }) {
                 end={<span className="good-text">− {formatMoney(line.paid)}</span>}
                 endSub={formatBalance(line.balance)}
               />
-            )
-          )}
+            );
+          })}
         </List>
       )}
       {newestFirst.length > shown.length ? <button type="button" className="btn block" onClick={() => setShowAll(true)}>Show all history</button> : null}
@@ -141,6 +197,7 @@ function AccountView({ account }) {
 
       {open === 'edit' ? <CustomerSheet customer={customer} onClose={() => setOpen(null)} /> : null}
       {open === 'delete' ? <DeleteSheet kind="customer" record={customer} onClose={() => setOpen(null)} onDone={goBack} /> : null}
+      {open?.kind === 'entry' ? <EntrySheet entry={open} customer={customer} onClose={() => setOpen(null)} /> : null}
       {open?.kind === 'payment' ? (
         <PaymentSheet
           payment={{ ...open, amount: open.paid, customer: customer._id, customerName: customer.name }}

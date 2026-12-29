@@ -11,8 +11,8 @@ import { useSave } from '../data';
 import { formatDate, fromDateTimeInput, toDateTimeInput } from '../utils/dates';
 import { formatMoney, money } from '../utils/format';
 
-const keyOf = (due) => due.sale || 'opening';
-const nameOf = (due) => (due.kind === 'opening' ? 'Old balance' : `Sale of ${formatDate(due.date)}`);
+const keyOf = (due) => due.sale || due.entry || 'opening';
+const nameOf = (due) => ({ opening: 'Old balance', entry: due.description }[due.kind] || `Sale of ${formatDate(due.date)}`);
 
 /** Clears the oldest balance first, the same way the API does. */
 function oldestFirst(amount, dues) {
@@ -73,7 +73,7 @@ function PaymentForm({ dues, total, held, customer, customerField }) {
         method,
         note,
         ...(paidAt && { paidAt: fromDateTimeInput(paidAt) }),
-        ...(custom && { allocations: dues.map((due) => ({ kind: due.kind, sale: due.sale, amount: appliedTo(due) })) }),
+        ...(custom && { allocations: dues.map((due) => ({ kind: due.kind, sale: due.sale, entry: due.entry, amount: appliedTo(due) })) }),
       },
       (body) => api.post('/receipts', body),
       ({ balanceAfter: left }) => {

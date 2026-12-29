@@ -111,7 +111,7 @@ function NoteSheet({ onClose }) {
       <Field label="Amount"><MoneyInput value={form.amount} onChange={set('amount')} /></Field>
       <Field label="Description" hint="Optional"><TextInput value={form.description} onChange={set('description')} /></Field>
       <Field label="Reference number" hint="Optional"><TextInput value={form.linkedTransactionId} onChange={set('linkedTransactionId')} /></Field>
-      <p className="hint">A note is a record only. It does not change the customer&apos;s balance.</p>
+      <p className="hint">A note is a record only. It does not change the customer&apos;s balance. To change that, tap ＋ and choose Debit or credit entry.</p>
     </FormSheet>
   );
 }
@@ -248,6 +248,8 @@ const ACTIONS = {
   RECEIPT_CREATE: 'Received a payment',
   RECEIPT_VOID: 'Cancelled a payment',
   CUSTOMER_PAYMENT: 'Received an old balance payment',
+  ACCOUNT_ENTRY_CREATE: 'Added a debit or credit entry',
+  ACCOUNT_ENTRY_VOID: 'Cancelled a debit or credit entry',
   STOCK_ADJUST: 'Adjusted stock',
   STOCK_CLEAR: 'Set stock to zero',
   LEDGER_CREATE: 'Added a cash book entry',
@@ -276,6 +278,7 @@ function activityFacts({ details = {} }) {
     ['Item', details.itemName],
     ['Name', details.name],
     ['Supplier', details.supplier],
+    ['Kind', { debit: 'Debit', credit: 'Credit' }[details.type]],
     ['Quantity', details.quantity],
     ...Object.entries(DETAIL_NAMES).map(([key, label]) => [label, typeof details[key] === 'number' && formatMoney(details[key])]),
     ['Reason', details.requestData?.reason],

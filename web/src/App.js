@@ -11,6 +11,7 @@ import Closing from './pages/Closing';
 import CustomerAccount, { UnsavedCustomer } from './pages/CustomerAccount';
 import Customers from './pages/Customers';
 import Deleted from './pages/Deleted';
+import EntryForm from './pages/EntryForm';
 import Home from './pages/Home';
 import ItemDetail from './pages/ItemDetail';
 import { OrganizationLogin, SuperAdminLogin } from './pages/Login';
@@ -110,6 +111,7 @@ function AppRoutes() {
         <Route path="customers" element={<Customers />} />
         <Route path="customers/unsaved" element={<UnsavedCustomer />} />
         <Route path="customers/:id" element={<CustomerAccount />} />
+        <Route path="entries/new" element={manager(<EntryForm />)} />
         <Route path="payments" element={<Payments />} />
         <Route path="payments/new" element={<ReceivePayment />} />
         <Route path="stock" element={<Stock />} />
