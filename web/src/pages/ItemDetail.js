@@ -6,7 +6,7 @@ import { Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { DeleteSheet } from '../components/Sheet';
 import { usePages } from '../data';
-import { useStock } from '../stock';
+import { isRaw, isService, useStock } from '../stock';
 import { formatDateTime } from '../utils/dates';
 import { formatMoney, formatNumber } from '../utils/format';
 import ItemSheet from './ItemSheet';
@@ -64,6 +64,8 @@ export default function ItemDetail() {
   const [open, setOpen] = useState(null);
   const goBack = useGoBack('/org/stock');
   const item = stock.data?.byId.get(id);
+  const service = isService(item);
+  const word = service ? 'service' : 'item';
 
   return (
     <Page title={item?.name || 'Item'} back="/org/stock">
@@ -77,24 +79,27 @@ export default function ItemDetail() {
           ) : (
             <>
               <div className="figures">
-                <div><span>In stock</span><strong className={item.isLow ? 'warn-text' : ''}>{formatNumber(item.quantity)}{item.isLow ? ' (low)' : ''}</strong></div>
-                {item.itemType === 'raw_material' ? null : <div><span>Selling price</span><strong>{formatMoney(item.sellingPrice)}</strong></div>}
+                {service ? null : <div><span>In stock</span><strong className={item.isLow ? 'warn-text' : ''}>{formatNumber(item.quantity)}{item.isLow ? ' (low)' : ''}</strong></div>}
+                {isRaw(item) ? null : <div><span>Selling price</span><strong>{formatMoney(item.sellingPrice)}</strong></div>}
                 {item.manufacturingPrice !== undefined ? <div><span>Cost price</span><strong>{formatMoney(item.manufacturingPrice)}</strong></div> : null}
               </div>
-              <div className="actions">
-                <Link className="btn primary" to={`/org/stock/adjust?item=${id}`}>{canManage ? 'Adjust stock' : 'Request change'}</Link>
-                {canManage ? <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit item</button> : null}
-              </div>
+              {service ? <p className="hint">A service has no stock. Add it to any sale.</p> : null}
+              {service && !canManage ? null : (
+                <div className="actions">
+                  {service ? null : <Link className="btn primary" to={`/org/stock/adjust?item=${id}`}>{canManage ? 'Adjust stock' : 'Request change'}</Link>}
+                  {canManage ? <button type="button" className="btn" onClick={() => setOpen('edit')}>Edit {word}</button> : null}
+                </div>
+              )}
               <Facts
                 items={[
-                  ...warehouses.map((row) => [row.name, formatNumber(item.places[row._id] || 0)]),
+                  ...(service ? [] : warehouses).map((row) => [row.name, formatNumber(item.places[row._id] || 0)]),
                   ['Warn at', item.reorderLevel != null && formatNumber(item.reorderLevel)],
                   ['Code', item.sku],
                   ['Tags', item.tags?.join(', ')],
                 ]}
               />
-              {canManage ? <button type="button" className="btn danger-text" onClick={() => setOpen('delete')}>Delete item</button> : null}
-              <History itemId={id} />
+              {canManage ? <button type="button" className="btn danger-text" onClick={() => setOpen('delete')}>Delete {word}</button> : null}
+              {service ? null : <History itemId={id} />}
               {open === 'edit' ? <ItemSheet item={item} onClose={() => setOpen(null)} /> : null}
               {open === 'delete' ? <DeleteSheet kind="item" record={item} onClose={() => setOpen(null)} onDone={goBack} /> : null}
             </>

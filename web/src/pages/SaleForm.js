@@ -9,7 +9,7 @@ import { List } from '../components/List';
 import { CustomerPicker } from '../components/Pickers';
 import { Sheet } from '../components/Sheet';
 import { useGet, useSave } from '../data';
-import { startingWarehouse, useStock } from '../stock';
+import { isRaw, isService, startingWarehouse, useStock } from '../stock';
 import { fromDateTimeInput, toDateTimeInput } from '../utils/dates';
 import { formatMoney, formatNumber, matches, money, plural } from '../utils/format';
 import { useRemembered } from '../utils/hooks';
@@ -20,6 +20,11 @@ function ItemsSheet({ items, lines, availableOf, elsewhereOf, onQuantity, total,
   const [search, setSearch] = useState('');
   const quantityOf = (item) => lines.find((line) => line.itemId === item._id)?.quantity;
   const found = items.filter((item) => matches(search.trim(), item.name, item.sku, ...(item.tags || [])));
+  const stockText = (item) => {
+    if (isService(item)) return 'Service';
+    const available = availableOf(item._id);
+    return available > 0 ? `${formatNumber(available)} in stock` : `None here${elsewhereOf(item._id)}`;
+  };
   // Items that can be sold come first, so nobody scrolls past empty shelves.
   const sorted = [...found.filter((item) => availableOf(item._id) > 0), ...found.filter((item) => availableOf(item._id) <= 0)];
 
@@ -45,10 +50,7 @@ function ItemsSheet({ items, lines, availableOf, elsewhereOf, onQuantity, total,
               <div className="row" key={item._id}>
                 <div className="row-main">
                   <div className="row-title">{item.name}</div>
-                  <div className="row-sub">
-                    {formatMoney(item.sellingPrice)} · {available > 0 ? `${formatNumber(available)} in stock` : 'None here'}
-                    {available <= 0 && elsewhereOf(item._id)}
-                  </div>
+                  <div className="row-sub">{formatMoney(item.sellingPrice)} · {stockText(item)}</div>
                 </div>
                 {quantity !== undefined ? (
                   <Stepper label={item.name} value={quantity} max={available} onChange={(next) => onQuantity(item, next)} />
@@ -97,12 +99,22 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
   const [open, setOpen] = useState(null);
 
   const onSale = useMemo(() => new Map((sale?.items || []).map((line) => [line.item?._id, line.quantity])), [sale]);
-  const availableOf = (itemId) => (byId.get(itemId)?.places[warehouseId] || 0) + (onSale.get(itemId) || 0);
+  // A sale can hold a service that was deleted since, so its own lines count too.
+  const services = useMemo(
+    () => new Set([...items, ...(sale?.items || []).map((line) => line.item)].filter(isService).map((item) => item._id)),
+    [items, sale]
+  );
+  const availableOf = (itemId) =>
+    services.has(itemId) ? Infinity : (byId.get(itemId)?.places[warehouseId] || 0) + (onSale.get(itemId) || 0);
   const elsewhereOf = (itemId) => {
     const places = byId.get(itemId)?.places || {};
     const other = warehouses.find((row) => row._id !== warehouseId && places[row._id] > 0);
     return other ? ` · ${formatNumber(places[other._id])} in ${other.name}` : '';
   };
+
+  const hasGoods = lines.some((line) => !services.has(line.itemId));
+  /** Goods leave from the warehouse the sale already has, or else from the one chosen here. */
+  const choosesWarehouse = !sale?.warehouse;
 
   const subtotal = money(lines.reduce((sum, line) => sum + lineTotal(line), 0));
   const total = money(subtotal - Number(discount || 0));
@@ -155,7 +167,7 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       ...(payment !== 'later' && method && { method }),
       discount: Number(discount || 0),
       items: lines.map((line) => ({ itemId: line.itemId, quantity: Number(line.quantity), unitSellingPrice: Number(line.price) })),
-      ...(!sale && { warehouseId }),
+      ...(hasGoods && choosesWarehouse && { warehouseId }),
       ...(soldAt && soldAt !== startDate && { soldAt: fromDateTimeInput(soldAt) }),
     };
     const saved = await save(
@@ -164,15 +176,19 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       (result) => (sale ? 'Sale updated' : `Sale saved: ${formatMoney(result.sellingTotal)}`)
     );
     if (!saved) return undefined;
-    if (!sale) rememberWarehouse(warehouseId);
+    if (hasGoods && !sale) rememberWarehouse(warehouseId);
     // The form must not come back when Back is pressed.
     if (sale) goBack();
     else navigate(`/org/sales/${saved._id}`, { replace: true });
     return undefined;
   };
 
-  if (warehouses.length === 0) {
-    return <Page title="New sale" back="/org/sales"><Empty title="Add a warehouse first">Stock is kept in a warehouse, so you need one before selling.</Empty></Page>;
+  if (!sale && warehouses.length === 0 && services.size === 0) {
+    return (
+      <Page title="New sale" back="/org/sales">
+        <Empty title="Nothing to sell yet">Add a service, or add a warehouse to keep goods in.</Empty>
+      </Page>
+    );
   }
 
   return (
@@ -197,8 +213,8 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
           />
         </Field>
 
-        {warehouses.length > 1 && !sale ? (
-          <Field label="Sell from">
+        {warehouses.length > 1 && choosesWarehouse ? (
+          <Field label="Sell from" hint={lines.length > 0 && !hasGoods ? 'Only used for goods' : undefined}>
             <SelectInput value={warehouseId} onChange={setWarehouseId} options={warehouses.map((row) => ({ value: row._id, label: row.name }))} />
           </Field>
         ) : null}
@@ -277,7 +293,7 @@ function SaleEditor({ stock, sale, customer: startCustomer }) {
       {open === 'customer' ? <CustomerPicker allowWalkIn onPick={setCustomer} onClose={() => setOpen(null)} /> : null}
       {open === 'items' ? (
         <ItemsSheet
-          items={items.filter((item) => item.itemType !== 'raw_material')}
+          items={items.filter((item) => !isRaw(item))}
           lines={lines}
           availableOf={availableOf}
           elsewhereOf={elsewhereOf}

@@ -36,6 +36,7 @@ async function readAdjustment(req) {
   ]);
   if (!warehouse || !item) throw notFound('Warehouse or item not found');
   [warehouse, item].forEach(assertNotDeleted);
+  if (item.itemType === 'service') throw badRequest(`${item.name} is a service, so it has no stock`);
 
   return { organization, warehouse, item, type, quantity };
 }

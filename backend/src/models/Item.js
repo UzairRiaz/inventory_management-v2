@@ -12,9 +12,10 @@ const itemSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     sku: { type: String, trim: true },
     tags: [{ type: String, trim: true }],
+    // A service, such as repair or delivery, is sold like any item but never has stock.
     itemType: {
       type: String,
-      enum: ['finished_good', 'raw_material'],
+      enum: ['finished_good', 'raw_material', 'service'],
       default: 'finished_good',
     },
     manufacturingPrice: { type: Number, required: true, min: 0 },

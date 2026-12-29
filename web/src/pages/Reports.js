@@ -6,7 +6,17 @@ import { Page } from '../components/Layout';
 import { Facts } from '../components/List';
 import { PeriodPicker, usePeriod } from '../components/Period';
 import { useGet } from '../data';
-import { formatMoney, formatNumber } from '../utils/format';
+import { formatMoney, formatNumber, money } from '../utils/format';
+
+/** Where the sales came from. These add up to the sales total, and only matter to shops that sell services. */
+const splitOf = ({ sellingTotal, servicesTotal, discountTotal }) =>
+  servicesTotal > 0
+    ? [
+        ['From goods', formatMoney(money(sellingTotal + discountTotal - servicesTotal))],
+        ['From services', formatMoney(servicesTotal)],
+        ['Discounts given', discountTotal > 0 && formatMoney(-discountTotal)],
+      ]
+    : [];
 
 export default function Reports() {
   const period = usePeriod();
@@ -23,7 +33,8 @@ export default function Reports() {
             <Facts
               items={[
                 ['Sales', `${formatMoney(data.sellingTotal)} (${formatNumber(data.totalSales)})`],
-                ['Cost of goods sold', formatMoney(data.manufacturingTotal)],
+                ...splitOf(data),
+                ['Cost', formatMoney(data.manufacturingTotal)],
                 ['Profit', <strong key="profit">{formatMoney(data.profit)}</strong>],
                 ['Profit from each Rs 100 sold', data.sellingTotal > 0 && formatMoney(Math.round((data.profit / data.sellingTotal) * 100))],
               ]}

@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext';
 import { Choice, Field, MoneyInput, NumberInput, TextInput } from '../components/Form';
 import { FormSheet } from '../components/Sheet';
 import { useSave } from '../data';
+import { isRaw, isService } from '../stock';
 
 const text = (value) => (value === undefined || value === null ? '' : String(value));
 
@@ -20,11 +21,12 @@ export default function ItemSheet({ item, onClose, onSaved }) {
     tags: (item?.tags || []).join(', '),
   });
   const set = (key) => (value) => setForm((current) => ({ ...current, [key]: value }));
-  const isRaw = form.itemType === 'raw_material';
+  const raw = isRaw(form);
+  const service = isService(form);
 
   const submit = async () => {
     if (!form.name.trim()) return setError('Enter the item name');
-    if (!isRaw && !(Number(form.sellingPrice) > 0)) return setError('Enter the selling price');
+    if (!raw && !(Number(form.sellingPrice) > 0)) return setError('Enter the selling price');
     const payload = {
       ...form,
       sellingPrice: Number(form.sellingPrice || 0),
@@ -49,11 +51,18 @@ export default function ItemSheet({ item, onClose, onSaved }) {
         label="Kind of item"
         value={form.itemType}
         onChange={set('itemType')}
-        options={[{ value: 'finished_good', label: 'For sale' }, { value: 'raw_material', label: 'Raw material' }]}
+        options={[
+          { value: 'finished_good', label: 'Goods' },
+          { value: 'service', label: 'Service' },
+          { value: 'raw_material', label: 'Raw material' },
+        ]}
       />
-      {isRaw ? null : <Field label="Selling price"><MoneyInput value={form.sellingPrice} onChange={set('sellingPrice')} /></Field>}
-      <Field label="Cost price" hint="Hidden from staff"><MoneyInput value={form.manufacturingPrice} onChange={set('manufacturingPrice')} /></Field>
-      <Field label="Warn when stock falls to" hint="Optional"><NumberInput value={form.reorderLevel} onChange={set('reorderLevel')} /></Field>
+      {service ? <p className="hint">Work you charge for, such as repair or delivery. It has no stock.</p> : null}
+      {raw ? null : <Field label="Selling price"><MoneyInput value={form.sellingPrice} onChange={set('sellingPrice')} /></Field>}
+      <Field label="Cost price" hint={service ? 'Optional, hidden from staff' : 'Hidden from staff'}><MoneyInput value={form.manufacturingPrice} onChange={set('manufacturingPrice')} /></Field>
+      {service ? null : (
+        <Field label="Warn when stock falls to" hint="Optional"><NumberInput value={form.reorderLevel} onChange={set('reorderLevel')} /></Field>
+      )}
       <Field label="Code" hint="Optional"><TextInput value={form.sku} onChange={set('sku')} autoComplete="off" /></Field>
       <Field label="Tags" hint="Separate with commas"><TextInput value={form.tags} onChange={set('tags')} autoComplete="off" /></Field>
     </FormSheet>
