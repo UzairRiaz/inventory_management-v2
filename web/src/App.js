@@ -106,7 +106,7 @@ function AppRoutes() {
         <Route path="quotations" element={<Quotations />} />
         <Route path="quotations/new" element={<NewQuotation />} />
         <Route path="quotations/:id" element={<QuotationDetail />} />
-        <Route path="quotations/:id/edit" element={manager(<EditQuotation />)} />
+        <Route path="quotations/:id/edit" element={<EditQuotation />} />
         <Route path="customers" element={<Customers />} />
         <Route path="customers/unsaved" element={<UnsavedCustomer />} />
         <Route path="customers/:id" element={<CustomerAccount />} />

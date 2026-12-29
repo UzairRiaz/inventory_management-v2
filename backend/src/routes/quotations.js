@@ -120,7 +120,7 @@ const changeOpen = (req, change) =>
     return quotation.save({ session });
   });
 
-router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
+router.put('/:id', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
     const quotation = await changeOpen(req, (record, session) => applyChanges(req, record, session));
     await logFor(req, 'UPDATE', quotation);
@@ -130,7 +130,7 @@ router.put('/:id', requireRoles('admin', 'manager'), async (req, res, next) => {
   }
 });
 
-router.post('/:id/void', requireRoles('admin', 'manager'), async (req, res, next) => {
+router.post('/:id/void', requireRoles('admin', 'manager', 'staff'), async (req, res, next) => {
   try {
     const quotation = await changeOpen(req, (record) => record.set({ status: 'void', ...voidDetails(req) }));
     await logFor(req, 'VOID', quotation);

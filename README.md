@@ -94,7 +94,7 @@ All protected APIs require:
 - Users: `/api/users` (admin and manager)
 - Stock: `/api/warehouses`, `/api/items`, `/api/stock`
 - Sales: `/api/sales`, `/api/sales/profit/summary`
-- Quotations: `/api/quotations` (everyone makes them, admin and manager edit and cancel)
+- Quotations: `/api/quotations` (everyone makes, edits and cancels them)
 - Customers and their payments: `/api/customers`, `/api/receipts`
 - Buying: `/api/purchases`, `/api/vendors` (admin and manager)
 - Cash book: `/api/ledger`, `/api/ledger/profit/summary` (admin and manager)

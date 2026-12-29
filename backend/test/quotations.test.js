@@ -155,18 +155,25 @@ test('deleted items and customers cannot be quoted, and old quotations keep thei
   refused(await shop.quote({ customerId: bilal._id }), /^Bilal was deleted/);
 });
 
-test('staff make quotations without seeing costs, and only managers edit and cancel', async () => {
+test('staff make, edit, sell and cancel quotations without seeing costs', async () => {
   const shop = await quotingShop();
-  const { staff, manager } = shop;
+  const { staff } = shop;
   const created = await shop.quote({}, staff);
   const { _id } = ok(created);
-  for (const response of [created, await staff.get('/quotations'), await staff.get(`/quotations/${_id}`), await shop.admin.get(`/quotations/${_id}`)]) {
-    assert.doesNotMatch(JSON.stringify(ok(response)), /manufacturing|profit/i);
-  }
-  assert.equal((await staff.put(`/quotations/${_id}`, { discount: 5 })).status, 403);
-  assert.equal((await staff.post(`/quotations/${_id}/void`)).status, 403);
-  ok(await manager.put(`/quotations/${_id}`, { discount: 5 }));
+  // Also one that somebody else made.
+  const other = ok(await shop.quote());
+  const edited = await staff.put(`/quotations/${other._id}`, { discount: 5 });
+  assert.equal(ok(edited).sellingTotal, 445);
+  const cancelled = await staff.post(`/quotations/${other._id}/void`, { reason: 'Too expensive' });
+  assert.equal(ok(cancelled).quotation.voidedBy, 'Staff');
+
+  const responses = [created, edited, cancelled, await staff.get('/quotations'), await staff.get(`/quotations/${_id}`), await shop.admin.get(`/quotations/${_id}`)];
+  for (const response of responses) assert.doesNotMatch(JSON.stringify(ok(response)), /manufacturing|profit/i);
   ok(await shop.sell({ quotationId: _id }, staff));
+
+  // Cancelling the sale itself is still not for staff.
+  const { sale } = await shop.find({ _id });
+  assert.equal((await staff.post(`/sales/${sale}/void`)).status, 403);
 });
 
 test('another shop cannot see, change or sell a quotation', async () => {

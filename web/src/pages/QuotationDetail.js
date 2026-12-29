@@ -13,7 +13,7 @@ import { billNumber, formatMoney } from '../utils/format';
 import { isExpired } from './Quotations';
 
 function QuotationView({ quotation }) {
-  const { api, user, canManage } = useAuth();
+  const { api, user } = useAuth();
   const [cancelling, setCancelling] = useState(false);
   const isVoid = quotation.status === 'void';
   const isOpen = !isVoid && !quotation.sale;
@@ -60,7 +60,7 @@ function QuotationView({ quotation }) {
         ]}
       />
 
-      {canManage && isOpen ? (
+      {isOpen ? (
         <div className="actions">
           <Link className="btn" to={`/org/quotations/${quotation._id}/edit`}>Edit</Link>
           <button type="button" className="btn danger-text" onClick={() => setCancelling(true)}>Cancel quotation</button>
