@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { useGet, useSave } from '../data';
+import { isRaw } from '../stock';
 import { formatMoney, formatNumber, matches, sameText } from '../utils/format';
 import { Empty, Loaded } from './Feedback';
 import { Field, MoneyInput, SearchBox, TextInput } from './Form';
@@ -135,7 +136,7 @@ export function ItemPicker({ items, onPick, onClose }) {
             <Row
               key={item._id}
               title={item.name}
-              sub={item.itemType === 'raw_material' ? 'Raw material' : formatMoney(item.sellingPrice)}
+              sub={isRaw(item) ? 'Raw material' : formatMoney(item.sellingPrice)}
               end={item.quantity !== undefined ? formatNumber(item.quantity) : undefined}
               endSub={item.quantity !== undefined ? 'in stock' : undefined}
               onClick={() => {

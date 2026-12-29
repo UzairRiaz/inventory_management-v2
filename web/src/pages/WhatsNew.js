@@ -13,6 +13,7 @@ const EVERYONE = [
   ['download', 'PDF bills', 'Open any sale and tap Download bill.'],
 ];
 const MANAGERS = [
+  ['sales', 'Sell services too', 'Open Stock, tap Add item and choose Service, for work such as repair or delivery. It needs no stock.'],
   ['close', 'Delete is now Cancel', 'A cancelled sale, payment or purchase stays visible, but no longer counts in any total.'],
   ['trash', 'Remove what you do not need', 'Delete old items, customers, suppliers and warehouses. Bring them back from Menu → Deleted.'],
   ['book', 'Cash book totals may look different', 'Purchases, supplier payments and part payments were missing before. Older ones are being added too.'],

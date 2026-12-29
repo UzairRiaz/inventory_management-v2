@@ -5,7 +5,7 @@ import { Empty, Loaded } from '../components/Feedback';
 import { Chips, SearchBox } from '../components/Form';
 import { Page } from '../components/Layout';
 import { Badge, List, Row } from '../components/List';
-import { useStock } from '../stock';
+import { isRaw, isService, useStock } from '../stock';
 import { formatMoney, formatNumber, matches, plural } from '../utils/format';
 import { useUrlState } from '../utils/hooks';
 import ItemSheet from './ItemSheet';
@@ -19,10 +19,11 @@ export default function Stock() {
   const [adding, setAdding] = useState(false);
   const stock = useStock();
 
-  const quantityOf = (item) => (['all', 'low', 'raw'].includes(show) ? item.quantity : item.places[show] || 0);
+  const quantityOf = (item) => (['all', 'low', 'raw', 'service'].includes(show) ? item.quantity : item.places[show] || 0);
   const isShown = (item) => {
     if (show === 'low') return item.isLow;
-    if (show === 'raw') return item.itemType === 'raw_material';
+    if (show === 'raw') return isRaw(item);
+    if (show === 'service') return isService(item);
     return show === 'all' || quantityOf(item) > 0;
   };
 
@@ -39,7 +40,8 @@ export default function Stock() {
           const options = [
             { value: 'all', label: 'All' },
             { value: 'low', label: `Low (${items.filter((item) => item.isLow).length})` },
-            ...(items.some((item) => item.itemType === 'raw_material') ? [{ value: 'raw', label: 'Raw materials' }] : []),
+            ...(items.some(isService) ? [{ value: 'service', label: 'Services' }] : []),
+            ...(items.some(isRaw) ? [{ value: 'raw', label: 'Raw materials' }] : []),
             ...(warehouses.length > 1 ? warehouses.map((row) => ({ value: row._id, label: row.name })) : []),
           ];
           return (
@@ -50,7 +52,7 @@ export default function Stock() {
                   {show === 'low' ? 'Set a low stock level on an item to be warned here.' : null}
                 </Empty>
               ) : (
-                <List title={plural(rows.length, 'item')}>
+                <List title={plural(rows.length, show === 'service' ? 'service' : 'item')}>
                   {rows.map((item) => (
                     <Row
                       key={item._id}
@@ -58,12 +60,12 @@ export default function Stock() {
                       title={item.name}
                       sub={
                         <>
-                          {item.itemType === 'raw_material' ? 'Raw material' : formatMoney(item.sellingPrice)}{' '}
+                          {isRaw(item) ? 'Raw material' : formatMoney(item.sellingPrice)}{' '}
                           {item.isLow ? <Badge tone="warn">Low</Badge> : null}
                         </>
                       }
-                      end={formatNumber(quantityOf(item))}
-                      endSub="in stock"
+                      end={isService(item) ? undefined : formatNumber(quantityOf(item))}
+                      endSub={isService(item) ? 'Service' : 'in stock'}
                     />
                   ))}
                 </List>

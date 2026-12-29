@@ -62,13 +62,11 @@ export function DayList({ rows, dateOf, children }) {
 
 /** Label and value pairs. Empty values are left out. */
 export function Facts({ items }) {
+  const known = items.filter(([, value]) => value !== undefined && value !== null && value !== '' && value !== false);
+  if (known.length === 0) return null;
   return (
     <dl className="facts">
-      {items
-        .filter(([, value]) => value !== undefined && value !== null && value !== '' && value !== false)
-        .map(([label, value]) => (
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-        ))}
+      {known.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>
   );
 }

@@ -8,6 +8,7 @@ import { Page } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { FormSheet, VoidSheet } from '../components/Sheet';
 import { useGet, useSave } from '../data';
+import { isService } from '../stock';
 import { formatDate, formatDateTime } from '../utils/dates';
 import { downloadFile } from '../utils/download';
 import { billNumber, formatMoney, formatNumber, money, unusualMethod } from '../utils/format';
@@ -157,7 +158,11 @@ function SaleView({ sale }) {
           title="Cancel sale"
           path={`/sales/${sale._id}/void`}
           send={api.post}
-          effect="The items go back into stock and the money leaves your totals."
+          effect={
+            sale.items.every((line) => isService(line.item))
+              ? 'The money leaves your totals.'
+              : 'The goods go back into stock and the money leaves your totals.'
+          }
           message="Sale cancelled"
           onClose={() => setOpen(null)}
         />

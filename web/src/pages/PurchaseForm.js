@@ -6,7 +6,7 @@ import { Choice, Field, MethodField, MoneyInput, NumberInput, PickerButton, Sele
 import { Page } from '../components/Layout';
 import { ItemPicker } from '../components/Pickers';
 import { useSave } from '../data';
-import { startingWarehouse, useStock } from '../stock';
+import { isRaw, isService, startingWarehouse, useStock } from '../stock';
 import { fromDateTimeInput, toDateTimeInput } from '../utils/dates';
 import { formatMoney, money, sameText } from '../utils/format';
 import { useRemembered } from '../utils/hooks';
@@ -34,9 +34,9 @@ function PurchaseEditor({ stock }) {
   const [purchasedAt, setPurchasedAt] = useState('');
   const [open, setOpen] = useState(null);
 
-  const isRaw = category === 'raw_material';
+  const buyingRaw = category === 'raw_material';
   const total = money(Number(quantity || 0) * Number(unitPrice || 0));
-  const rawMaterials = items.filter((row) => row.itemType === 'raw_material');
+  const rawMaterials = items.filter(isRaw);
 
   const chooseItem = (picked) => {
     setItem(picked);
@@ -44,9 +44,9 @@ function PurchaseEditor({ stock }) {
   };
 
   const problem = () => {
-    if (!isRaw && !item) return 'Choose an item';
-    if (isRaw && !rawName.trim()) return 'Enter the raw material name';
-    if (isRaw && !supplier?.vendorId) return 'Choose a supplier for raw materials';
+    if (!buyingRaw && !item) return 'Choose an item';
+    if (buyingRaw && !rawName.trim()) return 'Enter the raw material name';
+    if (buyingRaw && !supplier?.vendorId) return 'Choose a supplier for raw materials';
     if (!(Number(quantity) > 0)) return 'Enter the quantity';
     if (unitPrice === '') return 'Enter the price';
     if (paymentType === 'credit' && !supplier) return 'Choose who you will pay later';
@@ -59,7 +59,7 @@ function PurchaseEditor({ stock }) {
     const saved = await save(
       {
         purchaseCategory: category,
-        ...(isRaw ? { rawMaterialName: rawName.trim() } : { itemId: item._id }),
+        ...(buyingRaw ? { rawMaterialName: rawName.trim() } : { itemId: item._id }),
         ...(supplier?.vendorId ? { vendorId: supplier.vendorId } : { supplier: supplier?.name }),
         warehouseId,
         quantity: Number(quantity),
@@ -102,7 +102,7 @@ function PurchaseEditor({ stock }) {
           onChange={setCategory}
           options={[{ value: 'item', label: 'Item for sale' }, { value: 'raw_material', label: 'Raw material' }]}
         />
-        {isRaw ? (
+        {buyingRaw ? (
           <Field label="Raw material" hint="A new name adds it">
             <TextInput
               value={rawName}
@@ -120,7 +120,7 @@ function PurchaseEditor({ stock }) {
         )}
         <datalist id="raw-materials">{rawMaterials.map((row) => <option key={row._id} value={row.name} />)}</datalist>
 
-        <Field label="Supplier" hint={isRaw || paymentType === 'credit' ? undefined : 'Optional'}>
+        <Field label="Supplier" hint={buyingRaw || paymentType === 'credit' ? undefined : 'Optional'}>
           <PickerButton
             value={supplier?.name}
             placeholder="Choose supplier"
@@ -157,9 +157,9 @@ function PurchaseEditor({ stock }) {
         )}
       </div>
       {open === 'item' ? (
-        <ItemPicker items={items.filter((row) => row.itemType !== 'raw_material')} onPick={chooseItem} onClose={() => setOpen(null)} />
+        <ItemPicker items={items.filter((row) => !isRaw(row) && !isService(row))} onPick={chooseItem} onClose={() => setOpen(null)} />
       ) : null}
-      {open === 'supplier' ? <SupplierPicker savedOnly={isRaw} onPick={setSupplier} onClose={() => setOpen(null)} /> : null}
+      {open === 'supplier' ? <SupplierPicker savedOnly={buyingRaw} onPick={setSupplier} onClose={() => setOpen(null)} /> : null}
     </Page>
   );
 }

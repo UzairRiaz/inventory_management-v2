@@ -6,7 +6,7 @@ import { Choice, Field, MoneyInput, NumberInput, PickerButton, SelectInput, Text
 import { Page, useGoBack } from '../components/Layout';
 import { ItemPicker } from '../components/Pickers';
 import { useSave } from '../data';
-import { useStock } from '../stock';
+import { isService, useStock } from '../stock';
 import { formatNumber } from '../utils/format';
 
 function AdjustForm({ stock, startItem, title }) {
@@ -92,7 +92,7 @@ function AdjustForm({ stock, startItem, title }) {
           <Field label="New cost price" hint="Leave empty to keep it"><MoneyInput value={cost} onChange={setCost} placeholder={item ? formatNumber(item.manufacturingPrice) : '0'} /></Field>
         ) : null}
       </div>
-      {choosing ? <ItemPicker items={items} onPick={(picked) => setItemId(picked._id)} onClose={() => setChoosing(false)} /> : null}
+      {choosing ? <ItemPicker items={items.filter((row) => !isService(row))} onPick={(picked) => setItemId(picked._id)} onClose={() => setChoosing(false)} /> : null}
     </Page>
   );
 }

@@ -1,6 +1,10 @@
 import { useMemo } from 'react';
 import { useGet } from './data';
 
+export const isRaw = (item) => item?.itemType === 'raw_material';
+/** Repair, delivery and so on: sold like any item, but there is no stock to run out of. */
+export const isService = (item) => item?.itemType === 'service';
+
 /** The warehouse to start with: the last one used here, or else the best stocked. */
 export function startingWarehouse({ warehouses, items }, remembered) {
   if (warehouses.some((row) => row._id === remembered)) return remembered;
