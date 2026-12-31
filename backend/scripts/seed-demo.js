@@ -203,6 +203,9 @@ async function seed() {
 
   await call('POST', '/ledger', token, { type: 'debit', amount: 35000, category: 'Rent', description: 'Shop rent', entryDate: daysAgo(20) });
   await call('POST', '/ledger', token, { type: 'debit', amount: 4200, category: 'Electricity', description: 'Electricity bill', entryDate: daysAgo(10) });
+  await call('POST', '/ledger', token, { type: 'debit', amount: 18000, category: 'Salary', description: 'Salary of the shop helper', entryDate: daysAgo(14) });
+  await call('POST', '/ledger', token, { type: 'debit', amount: 1600, category: 'Transport', description: 'Delivery to Noor Hotel', entryDate: daysAgo(1) });
+  await call('POST', '/ledger', token, { type: 'debit', amount: 20000, category: 'Owner took money', description: 'For the house', entryDate: daysAgo(4) });
 
   console.log('Demo data created.');
 }

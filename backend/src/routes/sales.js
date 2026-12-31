@@ -8,6 +8,7 @@ import { Warehouse } from '../models/Warehouse.js';
 import { Customer } from '../models/Customer.js';
 import { Quotation } from '../models/Quotation.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
+import { salesSummary } from '../utils/accounts.js';
 import { logActivity } from '../utils/activity.js';
 import { assertNotDeleted } from '../utils/deleted.js';
 import { advanceUsedOn, returnAdvance, useAdvance } from '../utils/dues.js';
@@ -305,41 +306,7 @@ router.post('/', requireRoles('admin', 'manager', 'staff'), async (req, res, nex
 
 router.get('/profit/summary', requireRoles('admin', 'manager'), async (req, res, next) => {
   try {
-    const match = withTenantFilter(req, { ...ACTIVE });
-
-    const soldAt = dateRange(req.query);
-    if (soldAt) match.soldAt = soldAt;
-
-    // Deleted services too: they still count in the sales they were part of.
-    const services = await Item.find(withTenantFilter(req, { itemType: 'service' })).distinct('_id');
-    const serviceLines = { $filter: { input: '$items', cond: { $in: ['$$this.item', services] } } };
-
-    const summary = await Sale.aggregate([
-      { $match: match },
-      {
-        $group: {
-          _id: null,
-          // Before the discount, which is taken off the whole bill and not off a line.
-          servicesTotal: { $sum: { $sum: { $map: { input: serviceLines, in: '$$this.lineSellingTotal' } } } },
-          discountTotal: { $sum: '$discount' },
-          manufacturingTotal: { $sum: '$manufacturingTotal' },
-          sellingTotal: { $sum: '$sellingTotal' },
-          profit: { $sum: '$profit' },
-          totalSales: { $sum: 1 },
-        },
-      },
-    ]);
-
-    const data = summary[0] || {
-      servicesTotal: 0,
-      discountTotal: 0,
-      manufacturingTotal: 0,
-      sellingTotal: 0,
-      profit: 0,
-      totalSales: 0,
-    };
-
-    res.json(data);
+    res.json(await salesSummary(req, dateRange(req.query)));
   } catch (error) {
     next(error);
   }
