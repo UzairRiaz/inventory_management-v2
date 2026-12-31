@@ -60,5 +60,48 @@ export function periodRange(period) {
   if (period === 'today') return { from: to, to };
   if (period === 'week') return { from: toDateInput(daysAgo(6)), to };
   if (period === 'month') return { from: toDateInput(new Date(today.getFullYear(), today.getMonth(), 1)), to };
+  if (period === 'year') return { from: toDateInput(new Date(today.getFullYear(), today.getMonth() - 11, 1)), to };
   return { from: '', to: '' };
+}
+
+/** A plain date such as 2026-12-25 at the start of that day here. A month or a year gives its first day. */
+const dayStart = (day) => new Date(`${day}${'-01-01'.slice(day.length - 4)}T00:00`);
+
+/** The same day in an earlier month, or the last day of a shorter one. */
+function monthsBefore(date, months) {
+  const lastDay = new Date(date.getFullYear(), date.getMonth() - months + 1, 0).getDate();
+  return new Date(date.getFullYear(), date.getMonth() - months, Math.min(date.getDate(), lastDay));
+}
+
+/** What to compare a period with: the same days of last month or last year, or as many days before it. */
+export function previousRange(period, { from, to }) {
+  if (!from || !to || from > to) return null;
+  const [start, end] = [dayStart(from), dayStart(to)];
+  const months = { month: 1, year: 12 }[period];
+  if (months) return { from: toDateInput(monthsBefore(start, months)), to: toDateInput(monthsBefore(end, months)) };
+  const days = Math.round((end - start) / 86400000) + 1;
+  const earlier = (date) => toDateInput(new Date(date.getFullYear(), date.getMonth(), date.getDate() - days));
+  return { from: earlier(start), to: earlier(end) };
+}
+
+/** 1 – 30 Nov, 28 Nov – 4 Dec, 25 Dec or yesterday. */
+export function formatRange({ from, to }) {
+  if (from === to) return from === toDateInput(daysAgo(1)) ? 'yesterday' : formatDate(dayStart(from));
+  const sameMonth = from.slice(0, 7) === to.slice(0, 7);
+  return `${sameMonth ? dayStart(from).getDate() : formatDate(dayStart(from))} – ${formatDate(dayStart(to))}`;
+}
+
+/**
+ * The name of a day (2026-12-25), month (2026-12) or year (2026) in a chart. `count` is how many
+ * the axis shows: months of more than one year need the year too. Without it, the name is written out.
+ */
+export function chartDate(date, unit, count) {
+  if (unit === 'year') return date;
+  const start = dayStart(date);
+  if (unit === 'month') {
+    if (!count) return start.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+    return start.toLocaleDateString('en-GB', { month: 'short', ...(count > 12 && { year: '2-digit' }) });
+  }
+  if (count) return start.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return `${start.toLocaleDateString('en-GB', { weekday: 'short' })} ${formatDate(start)}`;
 }

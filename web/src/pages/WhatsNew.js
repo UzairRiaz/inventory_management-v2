@@ -14,6 +14,7 @@ const EVERYONE = [
   ['note', 'Quotations', 'Tap ＋ and New quotation to offer prices. When the customer agrees, tap Make sale.'],
 ];
 const MANAGERS = [
+  ['report', 'Accounts', 'See your profit after expenses and your money in and out. Customers, suppliers and reports are there too.'],
   ['book', 'Change a balance without a sale', 'Tap ＋ and Debit or credit entry, for a loan, an extra charge or returned goods. It works for customers and suppliers.'],
   ['supplier', 'One payment for many purchases', 'Open a supplier and tap Pay supplier. It pays the oldest purchases first.'],
   ['sales', 'Sell services too', 'Open Stock, tap Add item and choose Service, for work such as repair or delivery. It needs no stock.'],

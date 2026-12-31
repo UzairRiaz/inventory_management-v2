@@ -7,6 +7,7 @@ const OPTIONS = [
   { value: 'today', label: 'Today' },
   { value: 'week', label: '7 days' },
   { value: 'month', label: 'This month' },
+  { value: 'year', label: '12 months' },
   { value: 'custom', label: 'Dates' },
 ];
 

@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react';
-import { QueryClient, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, QueryClient, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { withParams } from './api';
 import { useAuth } from './auth/AuthContext';
 import { useSubmit } from './utils/useSubmit';
@@ -21,10 +21,18 @@ export const createQueryClient = () =>
     },
   });
 
-/** Loads one address of the API. Pass null to load nothing. */
-export function useGet(path) {
+/**
+ * Loads one address of the API. Pass null to load nothing. With `keepPrevious`, the last result
+ * stays (`isPlaceholderData`) until the one for a new address arrives.
+ */
+export function useGet(path, { keepPrevious } = {}) {
   const { api } = useAuth();
-  return useQuery({ queryKey: [path], queryFn: () => api.get(path), enabled: Boolean(path) });
+  return useQuery({
+    queryKey: [path],
+    queryFn: () => api.get(path),
+    enabled: Boolean(path),
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+  });
 }
 
 /** Loads a long list in pages. `data` holds everything loaded so far. Pass null to load nothing. */

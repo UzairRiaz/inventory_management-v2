@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { withParams } from '../api';
 import { Empty, Loaded } from '../components/Feedback';
 import { Chips, SearchBox } from '../components/Form';
-import { Page } from '../components/Layout';
+import { AccountTabs, Page } from '../components/Layout';
 import { balanceEnd, List, Row } from '../components/List';
 import { CustomerSheet } from '../components/Pickers';
 import { useGet } from '../data';
@@ -21,6 +21,7 @@ export default function Customers() {
 
   return (
     <Page title="Customers" action={add}>
+      <AccountTabs />
       <SearchBox value={search} onChange={setSearch} placeholder="Search by name or phone" />
       <Chips
         label="Show"

@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './auth/AuthContext';
 import { ToastProvider } from './components/Feedback';
 import Layout from './components/Layout';
 import { createQueryClient } from './data';
+import Accounts from './pages/Accounts';
 import AdjustStock from './pages/AdjustStock';
 import CashBook from './pages/CashBook';
 import Closing from './pages/Closing';
@@ -23,7 +24,6 @@ import QuotationDetail from './pages/QuotationDetail';
 import { EditQuotation, NewQuotation } from './pages/QuotationForm';
 import Quotations from './pages/Quotations';
 import ReceivePayment from './pages/ReceivePayment';
-import Reports from './pages/Reports';
 import SaleDetail from './pages/SaleDetail';
 import { EditSale, NewSale } from './pages/SaleForm';
 import Sales from './pages/Sales';
@@ -84,7 +84,8 @@ const OLD_ADDRESSES = {
   'setup/users': 'users',
   'setup/customers': 'customers',
   'setup/vendors': 'suppliers',
-  'setup/profit': 'reports',
+  'setup/profit': 'accounts',
+  reports: 'accounts',
   'setup/activity': 'activity',
 };
 
@@ -108,6 +109,7 @@ function AppRoutes() {
         <Route path="quotations/new" element={<NewQuotation />} />
         <Route path="quotations/:id" element={<QuotationDetail />} />
         <Route path="quotations/:id/edit" element={<EditQuotation />} />
+        <Route path="accounts" element={manager(<Accounts />)} />
         <Route path="customers" element={<Customers />} />
         <Route path="customers/unsaved" element={<UnsavedCustomer />} />
         <Route path="customers/:id" element={<CustomerAccount />} />
@@ -125,7 +127,6 @@ function AppRoutes() {
         <Route path="cashbook" element={manager(<CashBook />)} />
         <Route path="closing" element={manager(<Closing />)} />
         <Route path="shop" element={<AdminOnly><ShopDetails /></AdminOnly>} />
-        <Route path="reports" element={manager(<Reports />)} />
         <Route path="notes" element={<Notes />} />
         <Route path="warehouses" element={<Warehouses />} />
         <Route path="users" element={manager(<Users />)} />

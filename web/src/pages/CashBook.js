@@ -13,7 +13,8 @@ import { formatDateTime, fromDateTimeInput, toDateTimeInput } from '../utils/dat
 import { capitalize, formatMoney, methodName, METHODS, unusualMethod } from '../utils/format';
 import { useSettled, useUrlState } from '../utils/hooks';
 
-const EXPENSES = ['Rent', 'Salary', 'Electricity', 'Transport', 'Other'];
+// The API knows the last one by its name: it is not an expense, and does not lower the profit.
+const EXPENSES = ['Rent', 'Salary', 'Electricity', 'Transport', 'Other', 'Owner took money'];
 
 function EntrySheet({ entry, onClose }) {
   const { api } = useAuth();
@@ -53,7 +54,7 @@ function EntrySheet({ entry, onClose }) {
       <MethodField value={method} onChange={setMethod} />
       {type === 'debit' ? (
         <Chips
-          label="Kind of expense"
+          label="Kind"
           value={category}
           onChange={(value) => setCategory(value === category ? '' : value)}
           options={[...new Set([...EXPENSES, ...(category ? [category] : [])])].map((value) => ({ value, label: value }))}
@@ -138,12 +139,13 @@ export default function CashBook() {
   const period = usePeriod();
   const [show, setShow] = useUrlState('show', 'all');
   const [method, setMethod] = useUrlState('method', 'all');
+  const [kind, setKind] = useUrlState('kind');
   const [search, setSearch] = useUrlState('q');
   const [adding, setAdding] = useState(false);
   const [selected, setSelected] = useState(null);
   const [editing, setEditing] = useState(null);
 
-  const range = { ...period.range, method: method === 'all' ? '' : method };
+  const range = { ...period.range, method: method === 'all' ? '' : method, kind };
   const filters = {
     ...range,
     q: useSettled(search.trim()),
@@ -156,6 +158,12 @@ export default function CashBook() {
   return (
     <Page title="Cash book" back="/org/menu" action={<button type="button" className="btn primary small" onClick={() => setAdding(true)}>Add entry</button>}>
       <PeriodPicker {...period} />
+      {kind ? (
+        <div className="list-head">
+          <h2>Only: {kind === 'none' ? 'no kind chosen' : capitalize(kind)}</h2>
+          <button type="button" className="link-btn" onClick={() => setKind('')}>Show all entries</button>
+        </div>
+      ) : null}
       <SelectInput
         aria-label="Paid with"
         value={method}
