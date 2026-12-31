@@ -25,6 +25,9 @@ export function dateOr(value, fallback) {
   return date;
 }
 
+/** The time zone all shops work in, as +05:00. */
+export const businessOffset = () => process.env.BUSINESS_UTC_OFFSET || '+05:00';
+
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -32,16 +35,16 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
  * the business time zone, so sales made on the "to" date are included.
  */
 export function dateRange({ from, to } = {}) {
-  const offset = process.env.BUSINESS_UTC_OFFSET || '+05:00';
+  const offset = businessOffset();
   const range = {};
   if (from) range.$gte = dateOr(DATE_ONLY.test(from) ? `${from}T00:00:00.000${offset}` : from);
   if (to) range.$lte = dateOr(DATE_ONLY.test(to) ? `${to}T23:59:59.999${offset}` : to);
   return Object.keys(range).length > 0 ? range : null;
 }
 
-/** Today's date (YYYY-MM-DD) in the business time zone. */
-export function businessToday(now = new Date()) {
-  const [, sign, hours, minutes] = /^([+-])(\d{2}):(\d{2})$/.exec(process.env.BUSINESS_UTC_OFFSET || '+05:00');
+/** The date (YYYY-MM-DD) in the business time zone, today if no time is given. */
+export function businessDay(time = new Date()) {
+  const [, sign, hours, minutes] = /^([+-])(\d{2}):(\d{2})$/.exec(businessOffset());
   const offset = (Number(hours) * 60 + Number(minutes)) * (sign === '-' ? -1 : 1);
-  return new Date(now.getTime() + offset * 60000).toISOString().slice(0, 10);
+  return new Date(time.getTime() + offset * 60000).toISOString().slice(0, 10);
 }

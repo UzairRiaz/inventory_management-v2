@@ -4,6 +4,7 @@ import { requireAuth, requireRoles } from '../middleware/auth.js';
 import { requireTenant, withTenantFilter } from '../middleware/tenant.js';
 import { LedgerEntry } from '../models/LedgerEntry.js';
 import { Item } from '../models/Item.js';
+import { expenseFilter } from '../utils/accounts.js';
 import { logActivity } from '../utils/activity.js';
 import { assertNotDeleted } from '../utils/deleted.js';
 import { badRequest, notFound } from '../utils/errors.js';
@@ -21,7 +22,7 @@ router.use(requireTenant);
 router.use(requireRoles('admin', 'manager'));
 
 function listFilter(req) {
-  const { q, type, filter, method } = req.query;
+  const { q, type, filter, method, kind } = req.query;
   const entryDate = dateRange(req.query);
   const text = containsText(q);
   return withTenantFilter(req, {
@@ -30,11 +31,13 @@ function listFilter(req) {
     ...(['credit', 'debit'].includes(type) && { type }),
     ...(METHODS.includes(method) && { method }),
     ...(method === 'none' && { method: null }),
+    ...(kind && expenseFilter(kind)),
     ...(text && { $or: [{ description: text }, { category: text }] }),
   });
 }
 
-// GET /api/ledger?from&to&q&type=credit|debit&method=cash|bank|wallet|none&filter=void&limit&page
+// GET /api/ledger?from&to&q&type=credit|debit&method=cash|bank|wallet|none&kind&filter=void&limit&page
+// `kind` finds typed expenses of that kind, or `none` for those without one.
 // `automatic` rows come from a sale, payment or purchase and cannot be changed here.
 router.get('/', async (req, res, next) => {
   try {

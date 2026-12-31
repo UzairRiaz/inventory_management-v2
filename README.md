@@ -17,6 +17,7 @@ Stock, sales of goods and services, customer balances and a cash book for many s
 - **Discount** is taken off the whole sale. `sellingTotal` is the amount after it.
 - **Way of payment** is `cash`, `bank` or `wallet` (Easypaisa or JazzCash). Older records have none.
 - **Daily closing** compares the cash counted with what the last count left, plus cash in, minus cash out.
+- **Accounts** shows profit after expenses. An expense is money out that someone typed into the cash book. Purchases and other automatic entries are not expenses, because goods count as cost when they are sold, and neither is an entry of the kind "Owner took money". Days follow `BUSINESS_UTC_OFFSET`.
 - **Bills and quotations** are PDFs made on the phone (`web/src/bill.js`). They never show cost or profit.
 - **Activity logs** are deleted after 90 days once `expire-activity-logs.js --apply` has been run.
 
@@ -99,6 +100,7 @@ All protected APIs require:
 - Customers and their payments: `/api/customers`, `/api/receipts`
 - Debits and credits without a sale or purchase: `/api/entries` for customers, `/api/supplier-entries` for suppliers (admin and manager)
 - Buying: `/api/purchases`, `/api/vendors` (admin and manager)
+- Accounts: `/api/accounts/now`, `/api/accounts/period` (admin and manager)
 - Cash book: `/api/ledger`, `/api/ledger/profit/summary` (admin and manager)
 - Daily closing: `/api/closings`, `/api/closings/current` (admin and manager)
 - Shop details for the bill: `/api/shop` (everyone reads, admin changes)

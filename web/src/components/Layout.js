@@ -7,19 +7,39 @@ import { Icon } from './Icon';
 import { List, Row } from './List';
 import { Sheet } from './Sheet';
 
-const MAIN = [
+const CUSTOMERS = { to: '/org/customers', label: 'Customers', icon: 'customers' };
+
+/** The bottom bar. Staff must not see profit, so they have the customers in place of the accounts. */
+const mainFor = (canManage) => [
   { to: '/org/home', label: 'Home', icon: 'home' },
   { to: '/org/sales', label: 'Sales', icon: 'sales' },
   { to: '/org/stock', label: 'Stock', icon: 'stock' },
-  { to: '/org/customers', label: 'Customers', icon: 'customers' },
+  canManage ? { to: '/org/accounts', label: 'Accounts', icon: 'report' } : CUSTOMERS,
 ];
+
+const ACCOUNT_TABS = [
+  ['/org/accounts', 'Overview'],
+  ['/org/customers', 'Customers'],
+  ['/org/suppliers', 'Suppliers'],
+];
+
+/** The three screens behind Accounts. */
+export function AccountTabs() {
+  const { canManage } = useAuth();
+  if (!canManage) return null;
+  return (
+    <nav className="choice" aria-label="Accounts">
+      {ACCOUNT_TABS.map(([to, label]) => <NavLink key={to} to={to} replace>{label}</NavLink>)}
+    </nav>
+  );
+}
 
 /** Everything outside the bottom bar. Staff only see what they can use. */
 export function menuFor({ canManage, isAdmin }) {
   const groups = [
     {
       title: 'Selling',
-      items: [{ to: '/org/quotations', label: 'Quotations', icon: 'note' }],
+      items: [{ to: '/org/quotations', label: 'Quotations', icon: 'note' }, canManage && CUSTOMERS],
     },
     {
       title: 'Money',
@@ -27,7 +47,6 @@ export function menuFor({ canManage, isAdmin }) {
         { to: '/org/payments', label: 'Payments received', icon: 'payment' },
         canManage && { to: '/org/cashbook', label: 'Cash book', icon: 'book' },
         canManage && { to: '/org/closing', label: 'Daily closing', icon: 'check' },
-        canManage && { to: '/org/reports', label: 'Reports', icon: 'report' },
         { to: '/org/notes', label: 'Credit and debit notes', icon: 'note' },
       ],
     },
@@ -89,8 +108,8 @@ function NewSheet({ onClose }) {
   );
 }
 
-const NavItem = ({ to, label, icon }) => (
-  <NavLink to={to}><Icon name={icon} /><span>{label}</span></NavLink>
+const NavItem = ({ to, label, icon, active }) => (
+  <NavLink to={to} className={({ isActive }) => (isActive || active ? 'active' : undefined)}><Icon name={icon} /><span>{label}</span></NavLink>
 );
 
 export default function Layout() {
@@ -102,13 +121,16 @@ export default function Layout() {
 
   // Forms have their own Save bar, and a stray tap here would lose what was typed.
   const isForm = /\/(new|edit|adjust|closing)$/.test(pathname);
+  const main = mainFor(canManage);
+  const inAccounts = canManage && ACCOUNT_TABS.some(([path]) => pathname.startsWith(path));
+  const tab = (item) => <NavItem key={item.to} {...item} active={inAccounts && item.to === '/org/accounts'} />;
 
   return (
     <div className="app">
       <nav className="side-nav" aria-label="Main menu">
         <div className="side-name">{user.organizationName || 'Inventory'}</div>
         <button type="button" className="btn primary" onClick={() => setCreating(true)}><Icon name="plus" size={18} />New</button>
-        {MAIN.map((item) => <NavItem key={item.to} {...item} />)}
+        {main.map((item) => <NavItem key={item.to} {...item} />)}
         {menuFor({ canManage, isAdmin }).map((group) => (
           <React.Fragment key={group.title}>
             <div className="side-title">{group.title}</div>
@@ -125,11 +147,11 @@ export default function Layout() {
 
       {isForm ? null : (
         <nav className="tab-bar" aria-label="Main">
-          {MAIN.slice(0, 2).map((item) => <NavItem key={item.to} {...item} />)}
+          {main.slice(0, 2).map(tab)}
           <button type="button" className="tab-new" onClick={() => setCreating(true)} aria-label="New">
             <span><Icon name="plus" size={26} /></span>
           </button>
-          {MAIN.slice(2).map((item) => <NavItem key={item.to} {...item} />)}
+          {main.slice(2).map(tab)}
         </nav>
       )}
       {creating ? <NewSheet onClose={() => setCreating(false)} /> : null}

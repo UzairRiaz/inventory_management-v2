@@ -6,7 +6,7 @@ import { EntrySheet } from '../components/EntrySheet';
 import { Empty, Loaded, LoadMore } from '../components/Feedback';
 import { Field, SearchBox, TextInput } from '../components/Form';
 import { Icon } from '../components/Icon';
-import { Page, useGoBack } from '../components/Layout';
+import { AccountTabs, Page, useGoBack } from '../components/Layout';
 import { Facts, List, Row } from '../components/List';
 import { DeleteSheet, FormSheet, Sheet } from '../components/Sheet';
 import { useGet, usePages, useSave } from '../data';
@@ -105,7 +105,8 @@ export default function Suppliers() {
   const [adding, setAdding] = useState(false);
   const query = useGet('/purchases/suppliers');
   return (
-    <Page title="Suppliers" back="/org/menu" action={<button type="button" className="btn small" onClick={() => setAdding(true)}>Add supplier</button>}>
+    <Page title="Suppliers" action={<button type="button" className="btn small" onClick={() => setAdding(true)}>Add supplier</button>}>
+      <AccountTabs />
       <SearchBox value={search} onChange={setSearch} placeholder="Search suppliers" />
       <Loaded query={query}>
         {(suppliers) => {
